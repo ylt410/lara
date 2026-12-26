@@ -11,9 +11,9 @@ permissions:
   actions: write
 
 jobs:
-  watch:
+  publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -22,67 +22,33 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: wait for patched build and publish verified nightly IPA
+      - name: publish verified patched IPA to kaslr-fix-1 release
         run: |
-          set -uo pipefail
-          TARGET_RUN=51984073481
-          STALE_RUN=51984038727
-
-          write_status() {
-            local text="$1"
-            printf '%s\n' "$text" > WATCH_STATUS.txt
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add WATCH_STATUS.txt
-            git commit -m "ci: update KASLR build watcher status [skip ci]" >/dev/null || true
-            git pull --rebase origin main >/dev/null 2>&1 || true
-            git push origin HEAD:main || true
-          }
-
-          write_status "RUNNING: waiting for patched build run $TARGET_RUN"
-
-          st=""; conc=""
-          for i in $(seq 1 90); do
-            read -r st conc < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN" -q '.status + " " + (.conclusion // "-")')
-            echo "target poll $i: $st $conc"
-            if [ "$st" = "completed" ]; then break; fi
-            sleep 20
-          done
-
-          if [ "${conc:-failure}" != "success" ]; then
-            write_status "FAILED: patched run $TARGET_RUN status=$st conclusion=${conc:-unknown}"
-            exit 1
-          fi
-
+          set -euo pipefail
           rm -rf /tmp/good_ipa && mkdir -p /tmp/good_ipa
-          gh run download "$TARGET_RUN" -n release-ipa -D /tmp/good_ipa
-          GOOD_SHA=$(sha256sum /tmp/good_ipa/lara.ipa | awk '{print $1}')
-          GOOD_SIZE=$(stat -c%s /tmp/good_ipa/lara.ipa)
-          echo "downloaded good ipa sha256=$GOOD_SHA size=$GOOD_SIZE"
-          write_status "BUILD_OK: target=$TARGET_RUN good_sha256=$GOOD_SHA good_size=$GOOD_SIZE; waiting for stale $STALE_RUN before publishing"
-
-          st=""; conc2=""
-          for i in $(seq 1 60); do
-            read -r st conc2 < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$STALE_RUN" -q '.status + " " + (.conclusion // "-")')
-            echo "stale poll $i: $st $conc2"
-            if [ "$st" = "completed" ]; then break; fi
-            sleep 20
-          done
-
-          VER_SHA=""
-          for attempt in 1 2 3; do
-            gh release upload nightly /tmp/good_ipa/lara.ipa --clobber
-            sleep 8
-            curl -sL --retry 3 -H "Cache-Control: no-cache" "https://github.com/$GITHUB_REPOSITORY/releases/download/nightly/lara.ipa" -o /tmp/verify.ipa
-            VER_SHA=$(sha256sum /tmp/verify.ipa | awk '{print $1}')
-            echo "verify attempt $attempt: release sha256=$VER_SHA expected=$GOOD_SHA"
-            if [ "$VER_SHA" = "$GOOD_SHA" ]; then break; fi
-            sleep 20
-          done
-
-          if [ "$VER_SHA" = "$GOOD_SHA" ]; then
-            write_status "SUCCESS: nightly release verified sha256=$VER_SHA size=$GOOD_SIZE from run $TARGET_RUN commit bc48fa534ab315e0eaaa43c6139db6c82cbf24c1"
-          else
-            write_status "MISMATCH: nightly release sha256=$VER_SHA expected=$GOOD_SHA"
-            exit 1
-          fi
+          gh run download 51984073481 -n release-ipa -D /tmp/good_ipa
+          SHA=$(sha256sum /tmp/good_ipa/lara.ipa | awk '{print $1}')
+          echo "artifact sha256=$SHA"
+          test "$SHA" = "fc67b036e38552e974fea52ddd7d2be603801484aec64e51d320772ba0ffe461"
+          gh release delete kaslr-fix-1 -y --cleanup-tag || true
+          gh release create kaslr-fix-1 /tmp/good_ipa/lara.ipa \
+            --title "lara iOS 27.0.1 Terminus (gentle KASLR)" \
+            --notes "Bundled iPhone16,1 24A446 kernelcache; KASLR squeeze capped at 2GB (>=1.25GB headroom) to avoid jetsam on 8GB devices. Commit bc48fa5." \
+            --prerelease
+          sleep 5
+          curl -sL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/kaslr-fix-1/lara.ipa" -o /tmp/verify.ipa
+          VSHA=$(sha256sum /tmp/verify.ipa | awk '{print $1}')
+          echo "release download sha256=$VSHA"
+          test "$VSHA" = "$SHA"
+          {
+            echo "DIRECT_RELEASE_OK"
+            echo "url=https://github.com/$GITHUB_REPOSITORY/releases/download/kaslr-fix-1/lara.ipa"
+            echo "sha256=$VSHA"
+            echo "size=$(stat -c%s /tmp/verify.ipa)"
+          } > DIRECT_RELEASE.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add DIRECT_RELEASE.txt
+          git commit -m "ci: record kaslr-fix-1 release verification [skip ci]"
+          git pull --rebase origin main || true
+          git push origin HEAD:main
