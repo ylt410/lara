@@ -69,6 +69,14 @@ jobs:
             exit 1
           }
 
+      - name: verify bundled kernelcache in IPA
+        run: |
+          set -euo pipefail
+          unzip -l build/lara.ipa | grep -E 'Payload/[^/]+\.app/kernelcache$' || {
+            echo "ERROR: bundled kernelcache missing from build/lara.ipa"
+            exit 1
+          }
+
       - name: upload artifact (PR only)
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
