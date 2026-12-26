@@ -4,91 +4,58 @@ on:
   push:
     paths:
       - '.publish_subtype7_trigger'
-  workflow_dispatch:
 
 permissions:
   contents: write
-  actions: read
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: download release-ipa from subtype7 build run
-        run: |
-          set -euo pipefail
-          gh run download 51992629178 -n release-ipa -D /tmp/ipa_dl
-          ls -la /tmp/ipa_dl
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: verify IPA contents by SHA256
+      - name: fetch verified IPA, create release, commit log
         run: |
-          set -euo pipefail
-          python3 - <<'PYEOF'
-          import zipfile, hashlib
-          ipa = '/tmp/ipa_dl/lara.ipa'
-          expected_files = {
-              'zero_template.hwx': '2b75edc7f48c90260ede274c2934d835d4e3f9b918fd11e82a9aca9c5af44d63',
-              'read_template.hwx': '40105d616b233d7cc629b5ab58f213d419ae00c2840d3d5771ce337b08cb1e24',
-              'write_max_template.hwx': 'e42142a4703dc6f575eda8ce3b3044a77a4b35b51b22a731455c3585d188e280',
-              'write_exact6_template.hwx': '8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636',
-              'kernelcache': '33606c425d5b9ebc9db16f1e7cf5197e8437c0df09ff061c9bd16596547c4d96',
-          }
-          z = zipfile.ZipFile(ipa)
-          names = z.namelist()
-          print('hwx entries:', [n for n in names if n.endswith('.hwx')])
-          for base, want in expected_files.items():
-              matches = [n for n in names if n.endswith('/' + base) and '.app/' in n]
-              assert len(matches) == 1, f'expected 1 {base} in .app, got {matches}'
-              got = hashlib.sha256(z.read(matches[0])).hexdigest()
-              assert got == want, f'{base} sha256 mismatch: {got} != {want}'
-              print(f'OK {matches[0]} sha256={got}')
-          assert any(n.endswith('.app/Frameworks/libxpf.dylib') or n.endswith('libxpf.dylib') for n in names), 'libxpf.dylib missing'
-          ipa_sha = hashlib.sha256(open(ipa, 'rb').read()).hexdigest()
-          open('/tmp/ipa_sha256.txt', 'w').write(ipa_sha + '\n')
-          with open('/tmp/SHA256SUMS.txt', 'w') as f:
-              f.write(f'{ipa_sha}  lara.ipa\n')
-          print('IPA SHA256:', ipa_sha)
-          PYEOF
-
-      - name: create dedicated release ane-subtype7-1
-        run: |
-          set -euo pipefail
-          IPA_SHA=$(cat /tmp/ipa_sha256.txt)
-          {
-            echo "Target: iPhone15 Pro (iPhone16,1 / A17 Pro) iOS 27.0.1 (24A446)"
-            echo "Commit: da92796ef011a3800d359656864332fe20949f1e"
-            echo "Build run: https://github.com/$GITHUB_REPOSITORY/actions/runs/51992629178"
-            echo ""
-            echo "Changes vs kaslr-fix-1:"
-            echo "- iPhone16,1 hwxCPUSubtype 11 -> 7 (A17 Pro native ANE subtype; subtype 11 models were rejected as bad program image)"
-            echo "- Use native subtype-7 zero_template.hwx (zeroMapCount = 1)"
-            echo "- Honest Run Exploit result (no false green check), Mach-O magic self-check, verified 24A446 proc offsets"
-            echo "- Temporary bulk session for allproc traversal and SBX escape (avoids per-qword ANE retargeting)"
-            echo "- VM_MIN_KERNEL_ADDRESS / VM_MAX_KERNEL_ADDRESS initialized for iOS 27"
-            echo ""
-            echo "Install note: install OVER the previous lara app (do NOT delete it) to keep KASLR slide cache."
-            echo "IPA SHA256: $IPA_SHA"
-          } > /tmp/release_notes.md
-          gh release create ane-subtype7-1 /tmp/ipa_dl/lara.ipa /tmp/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "lara ANE subtype7 fix (iPhone15Pro iOS 27.0.1)" --notes-file /tmp/release_notes.md --prerelease --latest=false
-
-      - name: record release result
-        if: always()
-        run: |
-          set +e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git clone https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git /tmp/repo_push
-          cd /tmp/repo_push
-          {
-            echo "status=release_step_done"
-            echo "code_commit=da92796ef011a3800d359656864332fe20949f1e"
-            echo "release_tag=ane-subtype7-1"
-            echo "ipa_sha256=$(cat /tmp/ipa_sha256.txt 2>/dev/null)"
-            echo "updated_at=$(date -u +%FT%TZ)"
-          } > ANE_SUBTYPE7_STATUS.txt
-          git add ANE_SUBTYPE7_STATUS.txt
-          git commit -m "ci: record subtype7 release result [skip ci]"
+          set +e
+          (
+            set -e
+            mkdir -p /tmp/relwork
+            curl -fL --retry 3 -o /tmp/relwork/lara.ipa "https://github.com/ylt410/lara/releases/download/nightly/lara.ipa"
+            echo "48fda9af68ca0155e71d574d45633b204ed917f5b39d47c88bb6058f7bb63da7  /tmp/relwork/lara.ipa" | sha256sum -c -
+            printf "48fda9af68ca0155e71d574d45633b204ed917f5b39d47c88bb6058f7bb63da7  lara.ipa\n" > /tmp/relwork/SHA256SUMS.txt
+            {
+              echo "Target: iPhone15 Pro (iPhone16,1 / A17 Pro) iOS 27.0.1 (24A446)"
+              echo "Built from commit: da92796ef011a3800d359656864332fe20949f1e (build run 51992629178)"
+              echo ""
+              echo "Fixes vs kaslr-fix-1:"
+              echo "- iPhone16,1 ANE hwxCPUSubtype 11 -> 7 (native A17 Pro subtype; subtype 11 was rejected as bad program image before parser)"
+              echo "- Use native subtype-7 zero_template.hwx (zeroMapCount = 1)"
+              echo "- Remove Run Exploit false-positive green check; add kernel Mach-O magic self-check"
+              echo "- Verified 24A446 proc offsets and VM_MIN/MAX_KERNEL_ADDRESS"
+              echo "- Temporary bulk read/write sessions during allproc scan and SBX escape"
+              echo ""
+              echo "Install: install OVER previous lara (do NOT delete app) to keep KASLR slide cache."
+              echo "SHA256(lara.ipa): 48fda9af68ca0155e71d574d45633b204ed917f5b39d47c88bb6058f7bb63da7"
+            } > /tmp/relwork/notes.md
+            gh release create ane-subtype7-1 /tmp/relwork/lara.ipa /tmp/relwork/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "lara ANE subtype7 fix (iPhone15Pro iOS 27.0.1)" --notes-file /tmp/relwork/notes.md --prerelease --latest=false
+          ) > RELEASE_PUB_LOG.txt 2>&1
+          RC=$?
+          echo "RC=$RC" >> RELEASE_PUB_LOG.txt
+          if [ "$RC" -eq 0 ]; then
+            printf "tag=ane-subtype7-1\nipa_sha256=48fda9af68ca0155e71d574d45633b204ed917f5b39d47c88bb6058f7bb63da7\n" > ANE_SUBTYPE7_RELEASED.txt
+            git add ANE_SUBTYPE7_RELEASED.txt RELEASE_PUB_LOG.txt
+          else
+            git add RELEASE_PUB_LOG.txt
+          fi
+          git commit -m "ci: publish subtype7 release result rc=$RC [skip ci]" || true
+          git pull --rebase origin main || true
           git push origin HEAD:main
+          exit "$RC"
