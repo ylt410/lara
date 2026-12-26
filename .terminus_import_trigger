@@ -1,2 +1,2 @@
 trigger import-terminus workflow (safe to delete afterwards)
-run: 2026-12-26 15:28 retry 1 (runner acquisition failure)
+run: 2026-12-26 16:05 apply krw.m ios27 HOST_VM_INFO64 shim
