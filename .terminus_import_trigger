@@ -1,2 +1,2 @@
-trigger import-terminus: bundled kernelcache for iphone16,1-24A446
-run: 2026-12-27 00:42
+trigger import-terminus: fetch kernelcache from Apple IPSW Range
+run: 2026-12-27 00:45
