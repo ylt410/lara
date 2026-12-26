@@ -11,41 +11,78 @@ permissions:
   actions: write
 
 jobs:
-  import:
+  watch:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: cancel stale builds and ensure patched build is running
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: wait for patched build and publish verified nightly IPA
         run: |
-          set -euo pipefail
-          TARGET="bc48fa534ab315e0eaaa43c6139db6c82cbf24c1"
-          for state in in_progress queued; do
-            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=$state" -q '.workflow_runs[].id'); do
-              sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" -q '.head_sha')
-              echo "active run $id head_sha=$sha"
-              if [ "$sha" != "$TARGET" ]; then
-                echo "Cancelling stale build $id ($sha)"
-                gh run cancel "$id" || true
-              fi
-            done
+          set -uo pipefail
+          TARGET_RUN=51984073481
+          STALE_RUN=51984038727
+
+          write_status() {
+            local text="$1"
+            printf '%s\n' "$text" > WATCH_STATUS.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add WATCH_STATUS.txt
+            git commit -m "ci: update KASLR build watcher status [skip ci]" >/dev/null || true
+            git pull --rebase origin main >/dev/null 2>&1 || true
+            git push origin HEAD:main || true
+          }
+
+          write_status "RUNNING: waiting for patched build run $TARGET_RUN"
+
+          st=""; conc=""
+          for i in $(seq 1 90); do
+            read -r st conc < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN" -q '.status + " " + (.conclusion // "-")')
+            echo "target poll $i: $st $conc"
+            if [ "$st" = "completed" ]; then break; fi
+            sleep 20
           done
-          sleep 5
-          P1=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=in_progress" -q "[.workflow_runs[].head_sha] | index(\"$TARGET\")")
-          P2=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=queued" -q "[.workflow_runs[].head_sha] | index(\"$TARGET\")")
-          echo "target in_progress index=$P1 queued index=$P2"
-          if [ "$P1" = "null" ] && [ "$P2" = "null" ]; then
-            echo "No active build for $TARGET; dispatching fresh build"
-            gh workflow run build.yml --ref main
+
+          if [ "${conc:-failure}" != "success" ]; then
+            write_status "FAILED: patched run $TARGET_RUN status=$st conclusion=${conc:-unknown}"
+            exit 1
           fi
-          {
-            echo "checked at $(date -u)"
-            echo "target=$TARGET"
-            gh run list --workflow=build.yml --limit 6
-          } > IMPORT_ERROR.txt
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add IMPORT_ERROR.txt
-          git commit -m "ci: record build cleanup status" || true
-          git pull --rebase origin main || true
-          git push origin HEAD:main || true
+
+          rm -rf /tmp/good_ipa && mkdir -p /tmp/good_ipa
+          gh run download "$TARGET_RUN" -n release-ipa -D /tmp/good_ipa
+          GOOD_SHA=$(sha256sum /tmp/good_ipa/lara.ipa | awk '{print $1}')
+          GOOD_SIZE=$(stat -c%s /tmp/good_ipa/lara.ipa)
+          echo "downloaded good ipa sha256=$GOOD_SHA size=$GOOD_SIZE"
+          write_status "BUILD_OK: target=$TARGET_RUN good_sha256=$GOOD_SHA good_size=$GOOD_SIZE; waiting for stale $STALE_RUN before publishing"
+
+          st=""; conc2=""
+          for i in $(seq 1 60); do
+            read -r st conc2 < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$STALE_RUN" -q '.status + " " + (.conclusion // "-")')
+            echo "stale poll $i: $st $conc2"
+            if [ "$st" = "completed" ]; then break; fi
+            sleep 20
+          done
+
+          VER_SHA=""
+          for attempt in 1 2 3; do
+            gh release upload nightly /tmp/good_ipa/lara.ipa --clobber
+            sleep 8
+            curl -sL --retry 3 -H "Cache-Control: no-cache" "https://github.com/$GITHUB_REPOSITORY/releases/download/nightly/lara.ipa" -o /tmp/verify.ipa
+            VER_SHA=$(sha256sum /tmp/verify.ipa | awk '{print $1}')
+            echo "verify attempt $attempt: release sha256=$VER_SHA expected=$GOOD_SHA"
+            if [ "$VER_SHA" = "$GOOD_SHA" ]; then break; fi
+            sleep 20
+          done
+
+          if [ "$VER_SHA" = "$GOOD_SHA" ]; then
+            write_status "SUCCESS: nightly release verified sha256=$VER_SHA size=$GOOD_SIZE from run $TARGET_RUN commit bc48fa534ab315e0eaaa43c6139db6c82cbf24c1"
+          else
+            write_status "MISMATCH: nightly release sha256=$VER_SHA expected=$GOOD_SHA"
+            exit 1
+          fi
