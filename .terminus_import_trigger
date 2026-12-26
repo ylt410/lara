@@ -1,2 +1,2 @@
-trigger import-terminus workflow (safe to delete afterwards)
-run: 2026-12-26 16:05 apply krw.m ios27 HOST_VM_INFO64 shim
+trigger import-terminus: bundled kernelcache for iphone16,1-24A446
+run: 2026-12-27 00:42
