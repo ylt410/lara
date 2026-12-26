@@ -16,7 +16,10 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    # Terminus targets iOS 27.1+ SDK headers (HOST_VM_INFO64 grew to 0x68
+    # ints), which ships with Xcode 27. The `xcode-27` runner image has
+    # Xcode 27.x preinstalled on macOS 27.
+    runs-on: xcode-27
 
     steps:
       - name: checkout
