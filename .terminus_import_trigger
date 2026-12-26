@@ -1,2 +1,2 @@
-trigger import-terminus: fetch kernelcache from Apple IPSW Range
-run: 2026-12-27 00:45
+trigger import-terminus: patch and dispatch build
+run: 2026-12-27 00:48

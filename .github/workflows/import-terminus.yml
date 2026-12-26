@@ -25,31 +25,21 @@ jobs:
           echo "33606c425d5b9ebc9db16f1e7cf5197e8437c0df09ff061c9bd16596547c4d96  lara/kernelcache" | sha256sum -c -
           python3 - <<'PYEOF'
           from pathlib import Path
-
           p = Path("lara/kexploit/terminus/lara_terminus.m")
           s = p.read_text()
-          old = '''    for (NSString *f in files) {
-              if ([f hasPrefix:@"kernelcache."] && [f hasSuffix:@".im4p"]) {
-                  return [dir stringByAppendingPathComponent:f];
-              }
-          }
-          return nil;
-      }'''
-          new = '''    for (NSString *f in files) {
-              if ([f hasPrefix:@"kernelcache."] && [f hasSuffix:@".im4p"]) {
-                  return [dir stringByAppendingPathComponent:f];
-              }
-          }
-          // Fall back to the exact-build kernelcache bundled inside the app
-          // (lara/kernelcache). Upstream XPF decompresses IM4P/LZFSE directly.
-          NSString *bundled = [[NSBundle mainBundle].bundlePath
-              stringByAppendingPathComponent:@"kernelcache"];
-          if ([[NSFileManager defaultManager] fileExistsAtPath:bundled]) {
-              return bundled;
-          }
-          bundled = [[NSBundle mainBundle] pathForResource:@"kernelcache" ofType:nil];
-          return bundled.length ? bundled : nil;
-      }'''
+          old = "            return [dir stringByAppendingPathComponent:f];\n        }\n    }\n    return nil;\n}"
+          new = ("            return [dir stringByAppendingPathComponent:f];\n"
+                 "        }\n"
+                 "    }\n"
+                 "    // Fall back to the exact-build kernelcache bundled inside the app.\n"
+                 "    NSString *bundled = [[NSBundle mainBundle].bundlePath\n"
+                 "        stringByAppendingPathComponent:@\"kernelcache\"];\n"
+                 "    if ([[NSFileManager defaultManager] fileExistsAtPath:bundled]) {\n"
+                 "        return bundled;\n"
+                 "    }\n"
+                 "    bundled = [[NSBundle mainBundle] pathForResource:@\"kernelcache\" ofType:nil];\n"
+                 "    return bundled.length ? bundled : nil;\n"
+                 "}")
           assert old in s, "lara_terminus.m anchor missing"
           s = s.replace(old, new, 1)
           p.write_text(s)
@@ -57,15 +47,15 @@ jobs:
           b = Path(".github/workflows/build.yml")
           bs = b.read_text()
           anchor = "      - name: upload artifact (PR only)"
-          add = '''      - name: verify bundled kernelcache in IPA
-              run: |
-                set -euo pipefail
-                unzip -l build/lara.ipa | grep -E 'Payload/[^/]+\\.app/kernelcache$' || {
-                  echo "ERROR: bundled kernelcache missing from build/lara.ipa"
-                  exit 1
-                }
-
-          '''
+          add = (
+              "      - name: verify bundled kernelcache in IPA\n"
+              "        run: |\n"
+              "          set -euo pipefail\n"
+              "          unzip -l build/lara.ipa | grep -E 'Payload/[^/]+\\.app/kernelcache$' || {\n"
+              "            echo \"ERROR: bundled kernelcache missing from build/lara.ipa\"\n"
+              "            exit 1\n"
+              "          }\n\n"
+          )
           assert anchor in bs, "build.yml anchor missing"
           if "verify bundled kernelcache in IPA" not in bs:
               bs = bs.replace(anchor, add + anchor, 1)
@@ -80,9 +70,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add lara/kexploit/terminus/lara_terminus.m .github/workflows/build.yml
           git status --short
-          git commit -m "fix(ios27): resolve kernel symbols from bundled kernelcache; verify kernelcache in IPA" || true
-          git pull --rebase origin main || true
-          git push origin HEAD:main
+          if ! git diff --cached --quiet; then
+            git commit -m "fix(ios27): resolve kernel symbols from bundled kernelcache; verify kernelcache in IPA"
+            git push origin HEAD:main
+          fi
 
       - name: trigger build
         env:
