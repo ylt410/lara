@@ -10,34 +10,159 @@ permissions:
   contents: write
   actions: write
 
+concurrency:
+  group: import-terminus-sub7-2
+  cancel-in-progress: false
+
 jobs:
-  import-publish:
+  apply-build-release:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 55
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: checkout
+      - name: checkout main
         uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
 
-      - name: install and dispatch publish-subtype7.yml
+      - name: apply verified H16 subtype7-2 patch and run build + release
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 "https://aka.doubaocdn.com/s/LITLVy7IIn" -o /tmp/publish-subtype7.yml
-          echo "ec0f95ac0eed0ed7f64fe0be7d2281e18eefa1e8e3f5c0dc8a0390680e2d50c0  /tmp/publish-subtype7.yml" | sha256sum -c -
-          mkdir -p .github/workflows
-          cp /tmp/publish-subtype7.yml .github/workflows/publish-subtype7.yml
+          export LC_ALL=C
+
+          if gh release view ane-subtype7-2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release ane-subtype7-2 already exists; nothing to do."
+            exit 0
+          fi
+
+          BUILD_SHA=""
+          RUN_ID=""
+          STATUS="starting"
+          IPA_SHA=""
+
+          finish() {
+            rc=$1
+            trap - EXIT
+            set +e
+            cd "$GITHUB_WORKSPACE"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            {
+              echo "status=$STATUS"
+              echo "rc=$rc"
+              [ -n "$BUILD_SHA" ] && echo "code_commit=$BUILD_SHA"
+              [ -n "$RUN_ID" ] && echo "build_run_id=$RUN_ID"
+              [ -n "$IPA_SHA" ] && echo "ipa_sha256=$IPA_SHA"
+              [ "$STATUS" = "released" ] && echo "tag=ane-subtype7-2"
+              [ "$STATUS" = "released" ] && echo "release_url=https://github.com/$GITHUB_REPOSITORY/releases/tag/ane-subtype7-2"
+              echo "updated_at=$(date -u +%FT%TZ)"
+            } > ANE_SUBTYPE7_STATUS.txt
+            git add ANE_SUBTYPE7_STATUS.txt
+            if [ -f BUILD_FAIL_LOG.txt ]; then git add BUILD_FAIL_LOG.txt; fi
+            git commit -m "ci: record subtype7-2 pipeline status ($STATUS) [skip ci]" || true
+            git pull --rebase origin main || true
+            git push origin HEAD:main || true
+            exit $rc
+          }
+          trap 'finish $?' EXIT
+
+          curl -fsSL --retry 3 "https://aka.doubaocdn.com/s/KVqvX8FyGm" -o /tmp/patch_ane_sub7_2.py
+          echo "44562aea39bb8aa4fedca2e6d2caec3421e751c7b87d6056f11b4e57f83e7d2a  /tmp/patch_ane_sub7_2.py" | sha256sum -c -
+          echo "b22e78c6194a7efdb2e82ba59105aa036b84edfc6ee6dd7b034e8995219f21e5  lara/kexploit/terminus/target_profile.m" | sha256sum -c -
+          echo "f62f2ff9b9ac24ae1bc5e3d68d6c9f781abbabe41453057efce7483098015058  lara/kexploit/terminus/krw.m" | sha256sum -c -
+          echo "dd53cbec77c092168a4b078274182ce75a4b2f13b703fe825508cdb953d050b3  lara/kexploit/terminus/lara_terminus.m" | sha256sum -c -
+
+          python3 /tmp/patch_ane_sub7_2.py "$GITHUB_WORKSPACE"
+
+          echo "723ab469a97e5fe9e0fcd562f97a57d13d36da9a5587e2b5d035e87775d57e92  lara/kexploit/terminus/target_profile.m" | sha256sum -c -
+          echo "e8f930858d8514b9a2fbd5b89be7eed4bfa1828097a113949f9f193d527f04e6  lara/kexploit/terminus/krw.m" | sha256sum -c -
+          echo "78691cc73fe5a29d4bcfc0938618ec8858d79a88dade187eb91160aaccd81579  lara/kexploit/terminus/lara_terminus.m" | sha256sum -c -
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .github/workflows/publish-subtype7.yml
-          git commit -m "ci: install verified publish-subtype7 workflow"
-          git pull --rebase origin main
+          git add lara/kexploit/terminus/target_profile.m lara/kexploit/terminus/krw.m lara/kexploit/terminus/lara_terminus.m
+          git commit -m "fix(terminus): H16 subtype-7 zero/max whitelists, clean scratch, staged KRW verify and fast flavor-3 bulk session"
+          BUILD_SHA=$(git rev-parse HEAD)
           git push origin HEAD:main
-          gh workflow run publish-subtype7.yml --ref main --repo "$GITHUB_REPOSITORY"
-          echo "imported and dispatched publish-subtype7 at $(date -u +%FT%TZ)" > IMPORT_STATUS.txt
-          git add IMPORT_STATUS.txt
-          git commit -m "ci: record publish-subtype7 dispatch [skip ci]"
-          git push origin HEAD:main
+          echo "Pushed code commit $BUILD_SHA"
+
+          gh workflow run build.yml --ref main
+          STATUS="dispatching"
+          for i in $(seq 1 60); do
+            RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?event=workflow_dispatch&per_page=30" --jq ".workflow_runs[] | select(.head_sha == \"$BUILD_SHA\") | .id" | head -n1 || true)
+            if [ -n "$RUN_ID" ]; then break; fi
+            sleep 5
+          done
+          if [ -z "$RUN_ID" ]; then
+            STATUS="dispatch_timeout"
+            echo "Could not find dispatched build.yml run for $BUILD_SHA" >&2
+            exit 1
+          fi
+          echo "Found build run id: $RUN_ID"
+          STATUS="building"
+          echo "code_commit=$BUILD_SHA" > ANE_SUBTYPE7_STATUS.txt
+          echo "build_run_id=$RUN_ID" >> ANE_SUBTYPE7_STATUS.txt
+          echo "status=building" >> ANE_SUBTYPE7_STATUS.txt
+          git add ANE_SUBTYPE7_STATUS.txt
+          git commit -m "ci: record subtype7-2 build start [skip ci]"
+          git push origin HEAD:main || true
+
+          BUILD_CONC=""
+          for i in $(seq 1 80); do
+            BSTATUS=""; BCONC=""
+            read -r BSTATUS BCONC < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.status + " " + (.conclusion // "")' || true) || true
+            echo "poll $i: status=$BSTATUS conclusion=$BCONC"
+            if [ "$BSTATUS" = "completed" ]; then
+              BUILD_CONC="$BCONC"
+              break
+            fi
+            sleep 30
+          done
+          if [ "$BUILD_CONC" != "success" ]; then
+            STATUS="build_failed"
+            gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --log-failed 2>&1 | tail -n 300 > BUILD_FAIL_LOG.txt || true
+            echo "Build did not succeed: conclusion=$BUILD_CONC" >&2
+            exit 1
+          fi
+
+          STATUS="publishing"
+          rm -rf /tmp/relwork && mkdir -p /tmp/relwork /tmp/relout
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-ipa --dir /tmp/relwork
+          IPA_SRC=$(find /tmp/relwork -type f -name '*.ipa' | head -n1)
+          if [ -z "$IPA_SRC" ]; then
+            echo "release-ipa artifact has no ipa file" >&2
+            find /tmp/relwork -maxdepth 4 -ls >&2
+            exit 1
+          fi
+          cp "$IPA_SRC" /tmp/relout/lara.ipa
+          unzip -tq /tmp/relout/lara.ipa
+          unzip -l /tmp/relout/lara.ipa | grep -E 'zero_template\.hwx|write_max_template\.hwx|read_template\.hwx'
+          IPA_SHA=$(sha256sum /tmp/relout/lara.ipa | awk '{print $1}')
+          printf "%s  lara.ipa\n" "$IPA_SHA" > /tmp/relout/SHA256SUMS.txt
+
+          {
+            echo "Target: iPhone 15 Pro (iPhone16,1 / A17 Pro / H16 ANE) iOS 27.0.1 build 24A446"
+            echo "Built from commit: $BUILD_SHA (build.yml run $RUN_ID)"
+            echo ""
+            echo "Changes vs ane-subtype7-1:"
+            echo "- Whitelist H16 zero64 completed loads (26 inputs / 1 output) and write64Max completed-load or post-store-reject shapes."
+            echo "- Move scratchBase from 0xb4e5000 (overlapped live kernel locks/globals) to verified clean __DATA window 0xb4cc000 (12KB)."
+            echo "- Staged on-device KRW proof in initializeWithError: zero64 -> relay scalar 0 readback, write64Max exact 0xabcd12345678 and 0x100 readback, bootstrapRead64 of static control+0x20 (0x68). Any failed stage stops cleanly (Run Exploit X, no forced blind run)."
+            echo "- H16 bulk session: freeze flavor-3 cache (idx 7, 16-byte MTE-granule window), bootstrapWrite64 pointer retarget, verified on kernel_base 0xfeedfacf at session start; restores pointer and unfreezes on end."
+            echo "- Default t1sz_boot=25 and pac_mask on iOS 27 when XPF does not set them; resolve our_task in bulk session."
+            echo ""
+            echo "Install: install OVER previous lara (do NOT delete app) to keep KASLR slide cache."
+            echo "Usage: tap Run Exploit and wait (can take ~1-3 min; do not force-close). Only if Run Exploit shows checkmark, tap Escape Sandbox (also may take ~1-3 min) then open bottom folder viewer."
+            echo "If it fails, send lara.log, krw-probe.txt, krw-load-journal.txt and screenshot."
+            echo "SHA256(lara.ipa): $IPA_SHA"
+          } > /tmp/relout/notes.md
+
+          gh release create ane-subtype7-2 /tmp/relout/lara.ipa /tmp/relout/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" \
+            --title "lara ANE subtype7-2 (iPhone15Pro iOS 27.0.1)" \
+            --notes-file /tmp/relout/notes.md --prerelease --latest=false
+
+          STATUS="released"
+          echo "Release ane-subtype7-2 published: sha256=$IPA_SHA"
