@@ -3,6 +3,11 @@ name: build
 on:
   push:
     branches: [ main ]
+    # import-terminus.yml and its trigger file only exist to bootstrap the
+    # iOS 27 source import; don't start a build for those pushes.
+    paths-ignore:
+      - '.github/workflows/import-terminus.yml'
+      - '.terminus_import_trigger'
   pull_request:
   workflow_dispatch:
 
@@ -30,10 +35,35 @@ jobs:
       - name: install ldid
         run: brew install ldid
 
+      # lara's bundled libxpf.dylib predates SPTM/iOS 27 support. Build the
+      # upstream XPF (which handles iOS 27.0+) and drop it in place before the
+      # Xcode build so the dylib is linked + embedded exactly as before.
+      - name: build XPF (iOS 27 capable)
+        run: |
+          set -euo pipefail
+          git clone https://github.com/opa334/XPF.git "$RUNNER_TEMP/XPF"
+          cd "$RUNNER_TEMP/XPF"
+          git checkout 9e12b8faa7444f6fe7f699aec6b6c96d151455d3
+          git submodule update --init --recursive
+          make output/ios/libxpf.dylib
+          install_name_tool -id @executable_path/Frameworks/libxpf.dylib output/ios/libxpf.dylib
+          cp output/ios/libxpf.dylib "$GITHUB_WORKSPACE/lara/lib/libxpf.dylib"
+          file "$GITHUB_WORKSPACE/lara/lib/libxpf.dylib"
+
       - name: build
         run: |
           chmod +x scripts/build_ipa.sh
           ./scripts/build_ipa.sh
+
+      # Fail loudly if the templates did not make it into the app bundle,
+      # instead of producing an IPA that would only fail at runtime.
+      - name: verify Terminus templates in IPA
+        run: |
+          set -euo pipefail
+          unzip -l build/lara.ipa | tee /tmp/ipa_list.txt | grep -E '\.hwx$' || {
+            echo "ERROR: .hwx templates missing from build/lara.ipa"
+            exit 1
+          }
 
       - name: upload artifact (PR only)
         if: github.event_name == 'pull_request'
