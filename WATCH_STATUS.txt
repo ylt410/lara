@@ -1,1 +1,1 @@
-BUILD_OK: target=51984073481 good_sha256=fc67b036e38552e974fea52ddd7d2be603801484aec64e51d320772ba0ffe461 good_size=29692516; waiting for stale 51984038727 before publishing
+SUCCESS: nightly release verified sha256=fc67b036e38552e974fea52ddd7d2be603801484aec64e51d320772ba0ffe461 size=29692516 from run 51984073481 commit bc48fa534ab315e0eaaa43c6139db6c82cbf24c1
