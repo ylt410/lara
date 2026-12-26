@@ -1,0 +1,55 @@
+name: import-terminus
+
+# One-shot bootstrap used to import the iOS 27 Terminus integration
+# (lara/kexploit/terminus + small edits to existing files) into this fork.
+# The payload is a tar.gz uploaded from the chat session; the resulting
+# commit contains only source/resources files (no workflow files), then the
+# regular build workflow is dispatched on the new HEAD.
+
+on:
+  push:
+    paths:
+      - '.terminus_import_trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: fetch and extract payload
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/lara_update.tar.gz" "https://aka.doubaocdn.com/s/fvu7uX47hK"
+          echo "sha256: $(sha256sum "$RUNNER_TEMP/lara_update.tar.gz" | cut -d' ' -f1)"
+          tar -tzf "$RUNNER_TEMP/lara_update.tar.gz"
+          tar -xzf "$RUNNER_TEMP/lara_update.tar.gz" -C "$GITHUB_WORKSPACE"
+
+      - name: commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+          else
+            git commit -m "feat(ios27): integrate Terminus backend for iOS 27.0-27.2.1; UI limited to file viewer"
+            git push origin HEAD:main
+          fi
+
+      - name: trigger build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh workflow run build.yml --ref main
