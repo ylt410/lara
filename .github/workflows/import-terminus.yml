@@ -28,7 +28,7 @@ jobs:
       - name: fetch and extract payload
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/lara_update.tar.gz" "https://aka.doubaocdn.com/s/fvu7uX47hK"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/lara_update.tar.gz" "https://aka.doubaocdn.com/s/FUBYXMcUla"
           echo "sha256: $(sha256sum "$RUNNER_TEMP/lara_update.tar.gz" | cut -d' ' -f1)"
           tar -tzf "$RUNNER_TEMP/lara_update.tar.gz"
           tar -xzf "$RUNNER_TEMP/lara_update.tar.gz" -C "$GITHUB_WORKSPACE"
@@ -43,7 +43,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "nothing to commit"
           else
-            git commit -m "feat(ios27): integrate Terminus backend for iOS 27.0-27.2.1; UI limited to file viewer"
+            git commit -m "fix(ios27): pin iOS 27.x HOST_VM_INFO64 layout in krw.m for older SDKs"
             git push origin HEAD:main
           fi
 
