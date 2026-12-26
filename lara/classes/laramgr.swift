@@ -140,6 +140,9 @@ final class laramgr: ObservableObject {
                 if success {
                     self.dsready = true
                     self.dsfailed = false
+                    if lara_terminus_offsets_ready() {
+                        self.hasOffsets = true
+                    }
                     self.kernbase = ds_get_kernel_base()
                     self.kernslide = ds_get_kernel_slide()
                     self.logmsg("\n(ds) exploit success!")
@@ -236,7 +239,7 @@ final class laramgr: ObservableObject {
     }
     
     func sbxescape(completion: ((Bool) -> Void)? = nil) {
-        guard dsready, hasOffsets, !sbxrunning else { return }
+        guard dsready, hasOffsets || lara_terminus_eligible(), !sbxrunning else { return }
         sbxattempted = true
         sbxfailed = false
         sbxrunning = true

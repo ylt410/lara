@@ -11,7 +11,7 @@ import Combine
 struct SantanderView: View {
     let startpath: String
 
-    @AppStorage("selectedmethod") private var selectedmethod: method = .hybrid
+    @AppStorage("selectedMethod") private var selectedmethod: method = .sbx
     @ObservedObject private var mgr = laramgr.shared
     
     @State private var showsecret: Bool = false
@@ -21,7 +21,8 @@ struct SantanderView: View {
     }
 
     private var readsbx: Bool {
-        selectedmethod != .vfs
+        if lara_terminus_ready() { return true }
+        return selectedmethod != .vfs
     }
 
     private var writevfs: Bool {
@@ -29,6 +30,11 @@ struct SantanderView: View {
     }
 
     private var ready: Bool {
+        if lara_terminus_ready() {
+            // iOS 27 Terminus backend: the file viewer only relies on the
+            // sandbox escape.
+            return mgr.sbxready
+        }
         switch selectedmethod {
         case .sbx:
             return mgr.sbxready

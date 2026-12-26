@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @EnvironmentObject private var mgr: laramgr
     @ObservedObject private var logger = globallogger
-    @AppStorage("selectedMethod") private var selectedmethod: method = .hybrid
+    @AppStorage("selectedMethod") private var selectedmethod: method = .sbx
     @AppStorage("logsdisplaymode") private var selectedlogsdisplaymode: logsdisplaymode = .toolbar
     @AppStorage("loggerNoBS") private var loggernobs: Bool = true
     
@@ -27,9 +27,6 @@ struct ContentView: View {
             List {
                 AlertsSection
                 KRWSection
-                RCSection
-                ActionsSection
-                DebugSection
                 InlineLogsSection
             }
             .navigationTitle("lara")
@@ -131,8 +128,12 @@ struct ContentView: View {
                         }
                     }) {
                         Button("Initialize System", action: {
-                            mgr.vfsinit()
-                            mgr.sbxescape()
+                            if lara_terminus_eligible() {
+                                mgr.sbxescape()
+                            } else {
+                                mgr.vfsinit()
+                                mgr.sbxescape()
+                            }
                         })
                         .disabled(!mgr.hasOffsets || !mgr.dsready || mgr.vfsrunning || mgr.sbxrunning || (mgr.vfsready && mgr.sbxready))
                     }
