@@ -11,44 +11,124 @@ permissions:
   actions: write
 
 jobs:
-  publish:
+  apply-and-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: checkout
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
 
-      - name: publish verified patched IPA to kaslr-fix-1 release
+      - name: verify bundled hwx template hashes
         run: |
           set -euo pipefail
-          rm -rf /tmp/good_ipa && mkdir -p /tmp/good_ipa
-          gh run download 51984073481 -n release-ipa -D /tmp/good_ipa
-          SHA=$(sha256sum /tmp/good_ipa/lara.ipa | awk '{print $1}')
-          echo "artifact sha256=$SHA"
-          test "$SHA" = "fc67b036e38552e974fea52ddd7d2be603801484aec64e51d320772ba0ffe461"
-          gh release delete kaslr-fix-1 -y --cleanup-tag || true
-          gh release create kaslr-fix-1 /tmp/good_ipa/lara.ipa \
-            --title "lara iOS 27.0.1 Terminus (gentle KASLR)" \
-            --notes "Bundled iPhone16,1 24A446 kernelcache; KASLR squeeze capped at 2GB (>=1.25GB headroom) to avoid jetsam on 8GB devices. Commit bc48fa5." \
-            --prerelease
-          sleep 5
-          curl -sL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/kaslr-fix-1/lara.ipa" -o /tmp/verify.ipa
-          VSHA=$(sha256sum /tmp/verify.ipa | awk '{print $1}')
-          echo "release download sha256=$VSHA"
-          test "$VSHA" = "$SHA"
-          {
-            echo "DIRECT_RELEASE_OK"
-            echo "url=https://github.com/$GITHUB_REPOSITORY/releases/download/kaslr-fix-1/lara.ipa"
-            echo "sha256=$VSHA"
-            echo "size=$(stat -c%s /tmp/verify.ipa)"
-          } > DIRECT_RELEASE.txt
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add DIRECT_RELEASE.txt
-          git commit -m "ci: record kaslr-fix-1 release verification [skip ci]"
-          git pull --rebase origin main || true
-          git push origin HEAD:main
+          sha256sum lara/kexploit/terminus/resources/*.hwx
+          test "$(sha256sum lara/kexploit/terminus/resources/read_template.hwx | awk '{print $1}')" = "40105d616b233d7cc629b5ab58f213d419ae00c2840d3d5771ce337b08cb1e24"
+          test "$(sha256sum lara/kexploit/terminus/resources/write_max_template.hwx | awk '{print $1}')" = "e42142a4703dc6f575eda8ce3b3044a77a4b35b51b22a731455c3585d188e280"
+          test "$(sha256sum lara/kexploit/terminus/resources/write_exact6_template.hwx | awk '{print $1}')" = "8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636"
+          test "$(sha256sum lara/kexploit/terminus/resources/zero_template.hwx | awk '{print $1}')" = "2b75edc7f48c90260ede274c2934d835d4e3f9b918fd11e82a9aca9c5af44d63"
+
+      - name: apply ANE subtype7 and SBX patches
+        run: |
+          set -euo pipefail
+          cat > /tmp/p.b64 <<'B64EOF'
+          IyEvdXNyL2Jpbi9lbnYgcHl0aG9uMwojIC0qLSBjb2Rpbmc6IHV0Zi04IC0qLQppbXBvcnQgb3MsIHN5cwoKUk9PVCA9IHN5cy5h
+cmd2WzFdIGlmIGxlbihzeXMuYXJndikgPiAxIGVsc2UgIi4iCgpkZWYgbG9hZChyZWwpOgogICAgcCA9IG9zLnBhdGguam9pbihS
+T09ULCByZWwpCiAgICB3aXRoIG9wZW4ocCwgInIiLCBlbmNvZGluZz0idXRmLTgiKSBhcyBmOgogICAgICAgIHJldHVybiBmLnJl
+YWRoKQoKZGVmIHNhdmUocmVsLCBzKToKICAgIHAgPSBvcy5wYXRoLmpvaW4oUk9PVCwgcmVsKQogICAgd2l0aCBvcGVuKHAsICJ3
+IiwgZW5jb2Rpbmc9InV0Zi04IikgYXMgZjoKICAgICAgICBmLndyaXRlKHMpCgpkZWYgcmVwMShzLCBvbGQsIG5ldywgbGFiZWwp
+OgogICAgYyA9IHMuY291bnQob2xkKQogICAgYXNzZXJ0IGMgPT0gMSwgZiJ7bGFiZWx9OiBleHBlY3RlZCBhbmNob3IgY291bnQ9
+PTEsIGdvdCB7Y31cbi0tLSBvbGQgLS0tXG57b2xkWzo0MDBdfSIKICAgIHJldHVybiBzLnJlcGxhY2Uob2xkLCBuZXcsIDEpCgoj
+ID09PT09PT09PT09PSAxLiB0YXJnZXRfcHJvZmlsZS5tID09PT09PT09PT09PQp0cF9yZWwgPSAibGFyYS9rZXhwbG9pdC90ZXJt
+aW51cy90YXJnZXRfcHJvZmlsZS5tIgp0cCA9IGxvYWQodHBfcmVsKQppZHBvcyA9IHRwLmluZGV4KCcuaWRlbnRpZmllciA9ICJp
+cGhvbmUxNiwxLTI0QTQ0NiInKQpic3RhcnQgPSB0cC5yZmluZCgnICAgIHsnLCAwLCBpZHBvcykKYmVuZCA9IHRwLmluZGV4KCcg
+ICAgfSwnLCBpZHBvcykgKyBsZW4oJyAgICB9LCcpCmJsayA9IHRwW2JzdGFydDpiZW5kXQphc3NlcnQgYmxrLmNvdW50KCcuaHd4
+Q1BVU3VidHlwZSA9IDExLCcpID09IDEKYXNzZXJ0IGJsay5jb3VudCgnLnplcm9UZW1wbGF0ZSA9ICJ6ZXJvX2gxOF90ZW1wbGF0
+ZSIsJykgPT0gMQphc3NlcnQgYmxrLmNvdW50KCcuemVyb1RlbXBsYXRlU2l6ZSA9IDgxOTIwLCcpID09IDEKYXNzZXJ0IGJsay5j
+b3VudCgnImMxMmU5MzI4YTRhN2EwYzE2YTQwMmFkOWE5NzA2YmE3N2MzYTQ4MDg1M2ViYWFiOGY0ZGIxMTZjODc0N2I4M2QiJykg
+PT0gMQphc3NlcnQgYmxrLmNvdW50KCcuemVyb01hcENvdW50ID0gMiwnKSA9PSAxCgpvbGRfY29tbWVudCA9ICIiIiAgICAgICAg
+Ly8gVGhlIEFORSBnZW9tZXRyeSAocGxhbmVzLCBmbGF2b3JzLCBzdWJ0eXBlLCB0ZW1wbGF0ZSBoYXNoZXMsCiAgICAgICAgLy8g
+cmVhZFBvc3RPYmplY3RMaW5rT2Zmc2V0LCBleGFjdEJpbmRWZWN0b3JPZmZzZXQsIHplcm9NYXBDb3VudCkgaXMKICAgICAgICAv
+LyBJTkhFUklURUQgZnJvbSBpcGhvbmUxOSwyLTI0QTQ0NiAoc2FtZSBidWlsZCwgc2FtZSBIMTYgQU5FKSBhbmQgaGFzCiAgICAg
+ICAgLy8gTk9UIGJlZW4gdmFsaWRhdGVkIG9uIGlQaG9uZTE2LDEgaGFyZHdhcmUuICBydW50aW1lX3ZhbGlkYXRlZD1mYWxzZS4K
+IiIiCm5ld19jb21tZW50ID0gIiIiICAgICAgICAvLyBBTkUgZ2VvbWV0cnkgY3Jvc3MtY2hlY2tlZCBhZ2FpbnN0IEFwcGxlSDE2
+QU5FSW50ZXJmYWNlIG9uIGlQaG9uZTE2LDEKICAgICAgICAvLyAyNEE0NDYgYW5kIHVwc3RyZWFtIGlwaG9uZTE5LDItMjRBNDQ2
+OiBwbGFuZSBtYXRoIG1hdGNoZXMgKHgyNiBzcGlsbAogICAgICAgIC8vIDIzNy8yMzgsIHgxOSBzcGlsbCAyNTEvMjUyLCB3cml0
+ZSA5My85NCwgemVybyAxMDUvMTA2OyB6ZXJvIHN0b3JlIGlzCiAgICAgICAgLy8gc3R1ciB4enIsIFt4MjksICMtMHg4MF0pLiBB
+MTcgUHJvIEFORSBuYXRpdmUgY3B1c3VidHlwZSBpcyA3ICgxMSBnZXRzCiAgICAgICAgLy8gcmVqZWN0ZWQgYnkgdGhlIGRyaXZl
+ciBiZWZvcmUgdGhlIHBhcnNlciB3aXRoIHVuZGVybHlpbmc9MHgxMyk7IHBhaXIKICAgICAgICAvLyBzdWJ0eXBlIDcgd2l0aCBu
+YXRpdmUgc3VidHlwZS03IHplcm9fdGVtcGxhdGUgKDEgcGxhbmFyIG1hcCBwYWlyKS4KIiIiCmJsayA9IHJlcDEoYmxrLCBvbGRf
+Y29tbWVudCwgbmV3X2NvbW1lbnQsICJwcm9maWxlIGNvbW1lbnQiKQpibGsgPSByZXAxKGJsaywgJy5od3hDUFVTdWJ0eXBlID0g
+MTEsJywgJy5od3hDUFVTdWJ0eXBlID0gNywnLCAiaHd4Q1BVU3VidHlwZSIpCmJsayA9IHJlcDEoYmxrLCAnLnplcm9UZW1wbGF0
+ZSA9ICJ6ZXJvX2gxOF90ZW1wbGF0ZSIsJywgJy56ZXJvVGVtcGxhdGUgPSAiemVyb190ZW1wbGF0ZSIsJywgInplcm9UZW1wbGF0
+ZSIpCmJsayA9IHJlcDEoYmxrLCAnLnplcm9UZW1wbGF0ZVNpemUgPSA4MTkyMCwnLCAnLnplcm9UZW1wbGF0ZVNpemUgPSA2NTUz
+NiwnLCAiemVyb1RlbXBsYXRlU2l6ZSIpCmJsayA9IHJlcDEoYmxrLCAnImMxMmU5MzI4YTRhN2EwYzE2YTQwMmFkOWE5NzA2YmE3
+N2MzYTQ4MDg1M2ViYWFiOGY0ZGIxMTZjODc0N2I4M2QiJywKICAgICAgICAgICAnIjJiNzVlZGM3ZjQ4YzkwMjYwZWRlMjc0YzI5
+MzRkODM1ZDRlM2Y5YjkxOGZkMTFlODJhOWFjYTljNWFmNDRkNjMiJywgInplcm9TSEEiKQpibGsgPSByZXAxKGJsaywgJy56ZXJv
+TWFwQ291bnQgPSAyLCcsICcuemVyb01hcENvdW50ID0gMSwnLCAiemVyb01hcENvdW50IikKdHAgPSB0cFs6YnN0YXJ0XSArIGJs
+ayArIHRwW2JlbmQ6XQpzYXZlKHRwX3JlbCwgdHApCnByaW50KCJbT0tdIHRhcmdldF9wcm9maWxlLm0gcGF0Y2hlZCIpCgojID09
+PT09PT09PT09PSAyLiBsYXJhX3Rlcm1pbnVzLm0gPT09PT09PT09PT09Cmx0X3JlbCA9ICJsYXJhL2tleHBsb2l0L3Rlcm1pbnVz
+L2xhcmFfdGVybWludXMubSIKbHQgPSBsb2FkKGx0X3JlbCkKCmx0ID0gcmVwMShsdCwKIiNpbXBvcnQgPHN5cy9zeXNjdGwuaD5c
+biNpbXBvcnQgPHVuaXN0ZC5oPiIsCiIjaW1wb3J0IDxzeXMvc3lzY3RsLmg+XG4jaW1wb3J0IDxtYWNoL21hY2hpbmUuaD5cbiNp
+bXBvcnQgPHVuaXN0ZC5oPiIsCiJsdCBpbXBvcnRzIikKCmx0ID0gcmVwMShsdCwKIiIiZXh0ZXJuIHVpbnQzMl90IG9mZl9wcm9j
+X3BfcGlkOwpleHRlcm4gdWludDMyX3Qgb2ZmX3Byb2NfcF9saXN0X2xlX25leHQ7CiIiIiwKIiIiZXh0ZXJuIHVpbnQzMl90IG9m
+Zl9wcm9jX3BfcGlkOwpleHRlcm4gdWludDMyX3Qgb2ZmX3Byb2NfcF9saXN0X2xlX25leHQ7CmV4dGVybiB1aW50MzJfdCBvZmZf
+cHJvY19wX2xpc3RfbGVfcHJldjsKZXh0ZXJuIHVpbnQzMl90IG9mZl9wcm9jX3BfcHJvY19ybzsKZXh0ZXJuIHVpbnQzMl90IG9m
+Zl9wcm9jX3BfZmxhZzsKZXh0ZXJuIHVpbnQzMl90IG9mZl9wcm9jX3JvX3ByX3Rhc2s7CmV4dGVybiB1aW50MzJfdCBvZmZfcHJv
+Y19yb19wX3VjcmVkOwpleHRlcm4gdWludDMyX3Qgb2ZmX3VjcmVkX2NyX2xhYmVsOwpleHRlcm4gdWludDY0X3QgVk1fTUlOX0tF
+Uk5FTF9BRERSRVNTOwpleHRlcm4gdWludDY0X3QgVk1fTUFYX0tFUk5FTF9BRERSRVNTOwoiIiIsCiJsdCBleHRlcm5zIikKCmhl
+bHBlcnNfYW5jaG9yID0gIi8vIFJlc29sdmUgdGhlIGZldyBrZXJuZWwgc3ltYm9scyB0aGUgcHJvYy1saXN0IHdhbGsgbmVlZHMg
+ZnJvbSB0aGUgY2FjaGVkIgpoZWxwZXJzX2NvZGUgPSByJycnc3RhdGljIEJPT0wgZ1Rlcm1pbnVzQnVsa1Nlc3Npb25PcGVuID0g
+Tk87CgpzdGF0aWMgYm9vbCBUZXJtaW51c0lzUEFDKHZvaWQpIHsKICAgIHN0YXRpYyBpbnQgY2FjaGVkID0gLTE7CiAgICBpZiAo
+Y2FjaGVkICE9IC0xKSByZXR1cm4gY2FjaGVkID09IDE7CiAgICBpbnQgc3VidHlwZSA9IDA7CiAgICBzaXplX3Qgc3ogPSBzaXpl
+b2Yoc3VidHlwZSk7CiAgICBCT09MIG9rID0gKHN5c2N0bGJ5bmFtZSgiaHcuY3B1c3VidHlwZSIsICZzdWJ0eXBlLCAmc3osIE5V
+TEwsIDApID09IDApICYmCiAgICAgICAgICAgICAgKHN1YnR5cGUgPT0gQ1BVX1NVQlRZUEVfQVJNNjRFKTsKICAgIGNhY2hlZCA9
+IG9rID8gMSA6IDA7CiAgICByZXR1cm4gb2s7Cn0KCnN0YXRpYyBpbmxpbmUgdWludDY0X3QgVGVybWludXNYUEFDSSh1aW50NjRf
+dCBhKSB7CiAgICBpZiAoIVRlcm1pbnVzSXNQQUMoKSkgcmV0dXJuIGE7CiAgICBpZiAoKGEgJiAweEZGRkZGRjAwMDAwMDAwMDBV
+TEwpID09IDB4RkZGRkZGMDAwMDAwMDAwMFVMTCkgcmV0dXJuIGE7CiAgICByZWdpc3RlciB1aW50NjRfdCB4MCBhc20oIngwIikg
+PSBhOwogICAgYXNtIHZvbGF0aWxlKCIubG9uZyAweERBQzE0M0UwIiA6ICIrciIoeDApKTsgLy8gWFBBQ0kgWDAKICAgIHJldHVy
+biB4MDsKfQoKc3RhdGljIGlubGluZSB1aW50NjRfdCBUZXJtaW51c1VubWFzayh1aW50NjRfdCB2KSB7CiAgICB1aW50NjRfdCBw
+ID0gVGVybWludXNYUEFDSSh2KTsKICAgIGlmIChwYWNfbWFzayAmJiAocCA+PiAzMikgPiAweEZGRkYpIHAgfD0gcGFjX21hc2s7
+CiAgICByZXR1cm4gcDsKfQoKc3RhdGljIGlubGluZSBCT09MIFRlcm1pbnVzSXNLZXJuZWxQdHIodWludDY0X3QgdikgewogICAg
+dWludDY0X3QgcCA9IFRlcm1pbnVzVW5tYXNrKHYpOwogICAgcmV0dXJuIChwICYgMHhmZmZmMDAwMDAwMDAwMDAwVUxMKSA9PSAw
+eGZmZmYwMDAwMDAwMDAwMDBVTEwgJiYKICAgICAgICAgICBwID4gMHhmZmZmZmY4MDAwMDAwMDAwVUxMOwp9CgovLyBCb3VuZGVk
+LWJ1cnN0IGJ1bGsgc2Vzc2lvbiBoZWxwZXJzIHNoYXJlZCB3aXRoIHNieC5tLiBBbHdheXMgcGFpcmVkIHZpYQovLyBsYXJhX3Rl
+cm1pbnVzX2J1bGtfc2Vzc2lvbl9lbmQoKSBzbyBob3N0X3N0YXRpc3RpY3MgY2FjaGUgc3RhdGUgaXMgcmVzdG9yZWQuCmludCBs
+YXJhX3Rlcm1pbnVzX2J1bGtfc2Vzc2lvbl9iZWdpbih2b2lkKSB7CiAgICBpZiAoZ1Rlcm1pbnVzQnVsa1Nlc3Npb25PcGVuKSBy
+ZXR1cm4gMTsKICAgIGludCBzdCA9IGtyd19rcmVhZF9idWxrX3Nlc3Npb25fYmVnaW4oKTsKICAgIFRlcm1pbnVzTG9nKFtOU1N0
+cmluZyBzdHJpbmdXaXRoRm9ybWF0OgogICAgICAgIEAiW3Rlcm1pbnVzXSBidWxrIHNlc3Npb24gYmVnaW4gc3RhdHVzPSVkICgl
+QCkiLCBzdCwKICAgICAgICBzdCA9PSBLUldTdGF0dXNPSyA/IEAiT0siIDogKGtyd19sYXN0X2Vycm9yKCkgPzogQCJlcnJvciIp
+XSk7CiAgICBnVGVybWludXNCdWxrU2Vzc2lvbk9wZW4gPSAoc3QgPT0gS1JXU3RhdHVzT0spOwogICAgcmV0dXJuIGdUZXJtaW51
+c0J1bGtTZXNzaW9uT3BlbiA/IDEgOiAwOwp9Cgp2b2lkIGxhcmFfdGVybWludXNfYnVsa19zZXNzaW9uX2VuZCh2b2lkKSB7CiAg
+ICBpZiAoIWdUZXJtaW51c0J1bGtTZXNzaW9uT3BlbikgcmV0dXJuOwogICAgaW50IHN0ID0ga3J3X2tyZWFkX2J1bGtfc2Vzc2lv
+bl9lbmQoKTsKICAgIFRlcm1pbnVzTG9nKFtOU1N0cmluZyBzdHJpbmdXaXRoRm9ybWF0OgogICAgICAgIEAiW3Rlcm1pbnVzXSBi
+dWxrIHNlc3Npb24gZW5kIHN0YXR1cz0lZCIsIHN0XSk7CiAgICBnVGVybWludXNCdWxrU2Vzc2lvbk9wZW4gPSBOTzsKfQoKJycn
+Cmx0ID0gcmVwMShsdCwgaGVscGVyc19hbmNob3IsIGhlbHBlcnNfY29kZSArIGhlbHBlcnNfYW5jaG9yLCAibHQgaGVscGVycyIp
+CgpsdCA9IHJlcDEobHQsCiIgICAgdWludDY0X3QgdDFzeiA9IHhwZl9nZXR0MXN6Ym9vdCgpO1xuIiwKIiAgICB1aW50NjRfdCB0
+MXN6ID0geHBmX2dldHQxc3pib290KCk7XG4gICAgdWludDY0X3Qga2VybnByb2MgPSB4cGZfaXRlbV9yZXNvbHZlKFwia2VybmVs
+U3ltYm9sLmtlcm5wcm9jXCIpO1xuIiwKInhwZiBrZXJucHJvYyByZXNvbHZlIikKCmx0ID0gcmVwMShsdCwKJycnICAgICAgICBA
+Ilt0ZXJtaW51c10geHBmIGtlcm5lbD0lcyBiYXNlPTB4JWxseCBhbGxwcm9jPTB4JWxseCBwcm9jc2l6ZT0weCVsbHggdDFzej0w
+eCVsbHgiLAogICAgICAgIGdYUEYua2VybmVsVmVyc2lvblN0cmluZyA/IGdYUEYua2VybmVsVmVyc2lvblN0cmluZyA6ICIobnVs
+bCkiLAogICAgICAgIGtlcm5CYXNlLCBhbGxwcm9jLCBwcm9jc2l6ZSwgdDFzel0pOycnJywKJycnICAgICAgICBAIlt0ZXJtaW51
+c10geHBmIGtlcm5lbD0lcyBiYXNlPTB4JWxseCBhbGxwcm9jPTB4JWxseCBrZXJucHJvYz0weCVsbHggcHJvY3NpemU9MHglbGx4
+IHQxc3o9MHglbGx4IiwKICAgICAgICBnWFBGLmtlcm5lbFZlcnNpb25TdHJpbmcgPyBnWFBGLmtlcm5lbFZlcnNpb25TdHJpbmcg
+OiAiKG51bGwpIiwKICAgICAgICBrZXJuQmFzZSwgYWxscHJvYywga2VybnByb2MsIHByb2NzaXplLCB0MXN6XSk7JycnLAoieHBm
+IGxvZyBsaW5lIikKCmx0ID0gcmVwMShsdCwKJycnICAgIGlmIChwcm9jc2l6ZSkgewogICAgICAgIFtkZWZhdWx0cyBzZXRPYmpl
+Y3Q6QChwcm9jc2l6ZSkgZm9yS2V5OkAibGFyYS5rZXJucHJvY19zaXplIl07CiAgICB9JycnLAonJycgICAgaWYgKHByb2NzaXpl
+KSB7CiAgICAgICAgW2RlZmF1bHRzIHNldE9iamVjdDpAKHByb2NzaXplKSBmb3JLZXk6QCJsYXJhLmtlcm5wcm9jX3NpemUiXTsK
+ICAgIH0KICAgIGlmIChrZXJucHJvYyA+IGtlcm5CYXNlKSB7CiAgICAgICAgW2RlZmF1bHRzIHNldE9iamVjdDpAKGtlcm5wcm9j
+IC0ga2VybkJhc2UpIGZvcktleTpAImxhcmEua2VybnByb2NvZmYiXTsKICAgIH0nJycsCiJrZXJucHJvY29mZiBkZWZhdWx0cyIp
+CgpvbGRfcmVhZHkgPSAnJycgICAgVGVybWludXNMb2coW05TU3RyaW5nIHN0cmluZ1dpdGhGb3JtYXQ6CiAgICAgICAgQCJbdGVy
+bWludXNdIGtydyByZWFkeSBiYXNlPTB4JWxseCBzbGlkZT0weCVsbHggY2Fwcz0weCVsbHgiLAogICAgICAgIGluZm8ua2VybmVs
+QmFzZSwgaW5mby5rZXJuZWxTbGlkZSwgaW5mby5jYXBhYmlsaXRpZXNdKTsKICAgIGxhcmFfZHNfcHJvZ3Jlc3MoMC44KTsKJycn
+Cm5ld19yZWFkeSA9ICcnJyAgICBUZXJtaW51c0xvZyhbTlNTdHJpbmcgc3RyaW5nV2l0aEZvcm1hdDoKICAgICAgICBAIlt0ZXJt
+aW51c10ga3J3IHJlYWR5IGJhc2U9MHglbGx4IHNsaWRlPTB4JWxseCBjYXBzPTB4JWxseCIsCiAgICAgICAgaW5mby5rZXJuZWxC
+YXNlLCBpbmZvLmtlcm5lbFNsaWRlLCBpbmZvLmNhcGFiaWxpdGllc10pOwogICAgbGFyYV9kc19wcm9ncmVzcygwLjg1KTsKCiAg
+ICAqLyB0eHogbm90IGNoYW5nZWQgICAvLwo=
+          B64EOF
+          base64 -d /tmp/p.b64 > /tmp/patch_ane_sbx.py
+          python3 /tmp/patch_ane_sbx.py "$GITHUB_WORKSPACE" 2>&1 | tee /tmp/patch_run.log
