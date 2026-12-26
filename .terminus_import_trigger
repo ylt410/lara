@@ -1,2 +1,2 @@
-trigger gentle KASLR patch and build
-run: 2026-12-27 01:41
+cancel stale build c2318a4, keep bc48fa5
+run: 2026-12-27 01:44

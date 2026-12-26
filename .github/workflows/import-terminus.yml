@@ -13,48 +13,39 @@ permissions:
 jobs:
   import:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: verify and apply gentle KASLR patch
+      - name: cancel stale builds and ensure patched build is running
         run: |
           set -euo pipefail
-          echo "ad744bd02d3f73e33af196fa2bda3303adda7373f30699333c73aee84cc6e3eb  .kslide_patch.py" | sha256sum -c -
-          python3 .kslide_patch.py
-
-      - name: commit and push
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add lara/kexploit/terminus/kaslr_slide.c lara/kexploit/terminus/krw.m lara/kexploit/terminus/lara_terminus.m
-          if ! git diff --cached --quiet; then
-            git commit -m "fix(kaslr): cap squeeze at 2GB, keep >=1.25GB headroom, throttle LZFSE trigger"
-            git pull --rebase origin main || true
-            git push origin HEAD:main
+          TARGET="bc48fa534ab315e0eaaa43c6139db6c82cbf24c1"
+          for state in in_progress queued; do
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=$state" -q '.workflow_runs[].id'); do
+              sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" -q '.head_sha')
+              echo "active run $id head_sha=$sha"
+              if [ "$sha" != "$TARGET" ]; then
+                echo "Cancelling stale build $id ($sha)"
+                gh run cancel "$id" || true
+              fi
+            done
+          done
+          sleep 5
+          P1=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=in_progress" -q "[.workflow_runs[].head_sha] | index(\"$TARGET\")")
+          P2=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=queued" -q "[.workflow_runs[].head_sha] | index(\"$TARGET\")")
+          echo "target in_progress index=$P1 queued index=$P2"
+          if [ "$P1" = "null" ] && [ "$P2" = "null" ]; then
+            echo "No active build for $TARGET; dispatching fresh build"
+            gh workflow run build.yml --ref main
           fi
-
-      - name: trigger build
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          gh workflow run build.yml --ref main
-
-      - name: record failure if failed
-        if: failure()
-        run: |
+          {
+            echo "checked at $(date -u)"
+            echo "target=$TARGET"
+            gh run list --workflow=build.yml --limit 6
+          } > IMPORT_ERROR.txt
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          {
-            echo "import-terminus failed at $(date -u)"
-            git status --short
-            git diff
-          } > IMPORT_ERROR.txt || true
           git add IMPORT_ERROR.txt
-          git commit -m "ci: record import-terminus failure" || true
+          git commit -m "ci: record build cleanup status" || true
           git pull --rebase origin main || true
           git push origin HEAD:main || true
