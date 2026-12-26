@@ -1,10 +1,7 @@
 name: import-terminus
 
-# One-shot bootstrap used to import the iOS 27 Terminus integration
-# (lara/kexploit/terminus + small edits to existing files) into this fork.
-# The payload is a tar.gz uploaded from the chat session; the resulting
-# commit contains only source/resources files (no workflow files), then the
-# regular build workflow is dispatched on the new HEAD.
+# One-shot bootstrap: import bundled iPhone16,1/24A446 kernelcache + code patch
+# so Terminus does not rely on libgrabkernel2 range downloads.
 
 on:
   push:
@@ -28,10 +25,13 @@ jobs:
       - name: fetch and extract payload
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/lara_update.tar.gz" "https://aka.doubaocdn.com/s/FUBYXMcUla"
-          echo "sha256: $(sha256sum "$RUNNER_TEMP/lara_update.tar.gz" | cut -d' ' -f1)"
-          tar -tzf "$RUNNER_TEMP/lara_update.tar.gz"
-          tar -xzf "$RUNNER_TEMP/lara_update.tar.gz" -C "$GITHUB_WORKSPACE"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/code.tar.gz" "https://aka.doubaocdn.com/s/UsMFXs7crn"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/kernelcache" "https://aka.doubaocdn.com/s/7J4w3sqMpt"
+          echo "kernelcache sha256: $(sha256sum "$RUNNER_TEMP/kernelcache" | cut -d' ' -f1)"
+          echo "33606c425d5b9ebc9db16f1e7cf5197e8437c0df09ff061c9bd16596547c4d96  $RUNNER_TEMP/kernelcache" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/code.tar.gz" -C "$GITHUB_WORKSPACE"
+          cp "$RUNNER_TEMP/kernelcache" "$GITHUB_WORKSPACE/lara/kernelcache"
+          ls -la "$GITHUB_WORKSPACE/lara/kernelcache"
 
       - name: commit and push
         run: |
@@ -43,7 +43,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "nothing to commit"
           else
-            git commit -m "fix(ios27): pin iOS 27.x HOST_VM_INFO64 layout in krw.m for older SDKs"
+            git commit -m "fix(ios27): bundle exact kernelcache for iPhone16,1-24A446 to avoid broken range download"
             git push origin HEAD:main
           fi
 
