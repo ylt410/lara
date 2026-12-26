@@ -1,9 +1,5 @@
 name: import-terminus
 
-# One-shot bootstrap: fetch kernelcache.release.iphone16 (IM4P, ~22.5MB) from
-# Apple's official IPSW via HTTP Range on the runner and commit it as
-# lara/kernelcache. Avoids libgrabkernel2's broken Accept-Ranges check.
-
 on:
   push:
     paths:
@@ -12,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   import:
@@ -20,115 +17,76 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
 
-      - name: fetch kernelcache from Apple IPSW (Range only)
+      - name: verify kernelcache and apply source patches
         run: |
           set -euo pipefail
-          python3 - <<'PYEOF' 2>&1 | tee "$RUNNER_TEMP/kc_fetch.log"
-          import struct, urllib.request, zlib, hashlib, time, sys
+          echo "33606c425d5b9ebc9db16f1e7cf5197e8437c0df09ff061c9bd16596547c4d96  lara/kernelcache" | sha256sum -c -
+          python3 - <<'PYEOF'
+          from pathlib import Path
 
-          URL = "https://updates.cdn-apple.com/2026FallFCS/2397fb0d-078f-4671-a0ad-d589b3cf1288/iPhone16,1_27.0.1_24A446_Restore.ipsw"
-          EXPECT_SHA = "33606c425d5b9ebc9db16f1e7cf5197e8437c0df09ff061c9bd16596547c4d96"
+          p = Path("lara/kexploit/terminus/lara_terminus.m")
+          s = p.read_text()
+          old = '''    for (NSString *f in files) {
+              if ([f hasPrefix:@"kernelcache."] && [f hasSuffix:@".im4p"]) {
+                  return [dir stringByAppendingPathComponent:f];
+              }
+          }
+          return nil;
+      }'''
+          new = '''    for (NSString *f in files) {
+              if ([f hasPrefix:@"kernelcache."] && [f hasSuffix:@".im4p"]) {
+                  return [dir stringByAppendingPathComponent:f];
+              }
+          }
+          // Fall back to the exact-build kernelcache bundled inside the app
+          // (lara/kernelcache). Upstream XPF decompresses IM4P/LZFSE directly.
+          NSString *bundled = [[NSBundle mainBundle].bundlePath
+              stringByAppendingPathComponent:@"kernelcache"];
+          if ([[NSFileManager defaultManager] fileExistsAtPath:bundled]) {
+              return bundled;
+          }
+          bundled = [[NSBundle mainBundle] pathForResource:@"kernelcache" ofType:nil];
+          return bundled.length ? bundled : nil;
+      }'''
+          assert old in s, "lara_terminus.m anchor missing"
+          s = s.replace(old, new, 1)
+          p.write_text(s)
 
-          def get_range(start, end):
-              for attempt in range(4):
-                  try:
-                      req = urllib.request.Request(URL, headers={"Range": f"bytes={start}-{end}", "User-Agent": "curl/8.0"})
-                      with urllib.request.urlopen(req, timeout=90) as r:
-                          data = r.read()
-                          if r.status == 206:
-                              print(f"GET {start}-{end} -> 206 ({len(data)} bytes)", flush=True)
-                              return data
-                          print(f"unexpected status {r.status}", flush=True)
-                  except Exception as e:
-                      print(f"range {start}-{end} attempt {attempt} error: {e}", flush=True)
-                  time.sleep(2)
-              raise RuntimeError(f"failed range {start}-{end}")
+          b = Path(".github/workflows/build.yml")
+          bs = b.read_text()
+          anchor = "      - name: upload artifact (PR only)"
+          add = '''      - name: verify bundled kernelcache in IPA
+              run: |
+                set -euo pipefail
+                unzip -l build/lara.ipa | grep -E 'Payload/[^/]+\\.app/kernelcache$' || {
+                  echo "ERROR: bundled kernelcache missing from build/lara.ipa"
+                  exit 1
+                }
 
-          req = urllib.request.Request(URL, headers={"Range": "bytes=0-0", "User-Agent": "curl/8.0"})
-          with urllib.request.urlopen(req, timeout=60) as r:
-              total = int(r.headers.get("Content-Range").split("/")[1])
-          print("IPSW total size:", total, flush=True)
-
-          tail = get_range(total - 131072, total - 1)
-          eocd_idx = tail.rfind(b"PK\x05\x06")
-          assert eocd_idx != -1
-          _, _, _, _, n_total, cd_size, cd_off, _ = struct.unpack("<IHHHHIIH", tail[eocd_idx:eocd_idx+22])
-          if cd_off == 0xFFFFFFFF or n_total == 0xFFFF or cd_size == 0xFFFFFFFF:
-              loc_off = eocd_idx - 20
-              sig, _, z64_off, _ = struct.unpack("<IIQI", tail[loc_off:loc_off+20])
-              assert sig == 0x07064b50
-              z64 = get_range(z64_off, z64_off + 55)
-              vals = struct.unpack("<IQHHIIQQQQ", z64[:56])
-              n_total, cd_size, cd_off = vals[7], vals[8], vals[9]
-          cd_data = get_range(cd_off, cd_off + cd_size - 1)
-
-          pos = 0
-          target = None
-          while pos + 46 <= len(cd_data):
-              if struct.unpack_from("<I", cd_data, pos)[0] != 0x02014b50:
-                  break
-              (sig, vmade, vneed, flag, comp, mtime, mdate, crc, csize, usize,
-               nlen, elen, clen, dstart, iattr, eattr, lho) = struct.unpack_from("<IHHHHHHIIIHHHHHII", cd_data, pos)
-              name = cd_data[pos+46:pos+46+nlen].decode('utf-8', 'replace')
-              extra = cd_data[pos+46+nlen:pos+46+nlen+elen]
-              rcsize, rusize, rlho = csize, usize, lho
-              ep = 0
-              while ep + 4 <= len(extra):
-                  tag, sz = struct.unpack_from("<HH", extra, ep)
-                  body = extra[ep+4:ep+4+sz]
-                  if tag == 1:
-                      bp = 0
-                      if usize == 0xFFFFFFFF:
-                          rusize = struct.unpack_from("<Q", body, bp)[0]; bp += 8
-                      if csize == 0xFFFFFFFF:
-                          rcsize = struct.unpack_from("<Q", body, bp)[0]; bp += 8
-                      if lho == 0xFFFFFFFF:
-                          rlho = struct.unpack_from("<Q", body, bp)[0]; bp += 8
-                  ep += 4 + sz
-              if name == "kernelcache.release.iphone16" or name.endswith("/kernelcache.release.iphone16"):
-                  target = (name, comp, rcsize, rusize, rlho, crc)
-              pos += 46 + nlen + elen + clen
-
-          assert target, "kernelcache.release.iphone16 not found in IPSW"
-          name, comp, csize, usize, lho, crc = target
-          print("target entry:", target, flush=True)
-          lh = get_range(lho, lho + 29)
-          assert struct.unpack_from("<I", lh, 0)[0] == 0x04034b50
-          lnlen, lelen = struct.unpack_from("<HH", lh, 26)
-          data_start = lho + 30 + lnlen + lelen
-          raw_c = get_range(data_start, data_start + csize - 1)
-          raw = raw_c if comp == 0 else zlib.decompress(raw_c, -15)
-          assert len(raw) == usize
-          assert (zlib.crc32(raw) & 0xFFFFFFFF) == crc
-          sha = hashlib.sha256(raw).hexdigest()
-          print("kernelcache sha256:", sha, flush=True)
-          assert sha == EXPECT_SHA, f"sha mismatch: {sha}"
-          open("lara/kernelcache", "wb").write(raw)
-          print("wrote lara/kernelcache", len(raw), flush=True)
+          '''
+          assert anchor in bs, "build.yml anchor missing"
+          if "verify bundled kernelcache in IPA" not in bs:
+              bs = bs.replace(anchor, add + anchor, 1)
+          b.write_text(bs)
+          print("patched OK")
           PYEOF
 
-      - name: commit and push kernelcache
+      - name: commit and push
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add lara/kernelcache
+          git add lara/kexploit/terminus/lara_terminus.m .github/workflows/build.yml
           git status --short
-          git commit -m "feat(ios27): bundle kernelcache.release.iphone16 (24A446) for Terminus KASLR"
+          git commit -m "fix(ios27): resolve kernel symbols from bundled kernelcache; verify kernelcache in IPA" || true
+          git pull --rebase origin main || true
           git push origin HEAD:main
 
-      - name: record failure if any step failed
-        if: failure()
+      - name: trigger build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          {
-            echo "import-terminus failed at $(date -u)"
-            cat "$RUNNER_TEMP/kc_fetch.log" 2>/dev/null || true
-          } > IMPORT_ERROR.txt
-          git add IMPORT_ERROR.txt
-          git commit -m "chore: record import-terminus failure log" || true
-          git push origin HEAD:main || true
+          gh workflow run build.yml --ref main
