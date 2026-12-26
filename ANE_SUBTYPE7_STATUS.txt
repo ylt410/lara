@@ -1,3 +1,5 @@
+status=build_failed
+rc=1
 code_commit=04694109577e7ed4b0844169fb773c2e9934ac8c
 build_run_id=52007509001
-status=building
+updated_at=2026-12-26T21:17:51Z
