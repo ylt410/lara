@@ -1,1 +1,1 @@
-RUNNING: waiting for patched build run 51984073481
+BUILD_OK: target=51984073481 good_sha256=fc67b036e38552e974fea52ddd7d2be603801484aec64e51d320772ba0ffe461 good_size=29692516; waiting for stale 51984038727 before publishing
