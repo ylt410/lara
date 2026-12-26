@@ -1,0 +1,4 @@
+DIRECT_RELEASE_OK
+url=https://github.com/ylt410/lara/releases/download/kaslr-fix-1/lara.ipa
+sha256=fc67b036e38552e974fea52ddd7d2be603801484aec64e51d320772ba0ffe461
+size=29692516
