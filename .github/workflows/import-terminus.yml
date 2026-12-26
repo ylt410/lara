@@ -11,7 +11,7 @@ permissions:
   actions: write
 
 jobs:
-  apply-and-build:
+  import-publish:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -23,47 +23,21 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: fetch verified patch script and apply
+      - name: install and dispatch publish-subtype7.yml
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 "https://aka.doubaocdn.com/s/GJ6VODjaUb" -o /tmp/patch_ane_sbx.py
-          echo "c51453e8be451e184b6ea439388c4031c07595e06f637a8b193108ae5089b135  /tmp/patch_ane_sbx.py" | sha256sum -c -
-          test "$(sha256sum lara/kexploit/terminus/resources/read_template.hwx | awk '{print $1}')" = "40105d616b233d7cc629b5ab58f213d419ae00c2840d3d5771ce337b08cb1e24"
-          test "$(sha256sum lara/kexploit/terminus/resources/zero_template.hwx | awk '{print $1}')" = "2b75edc7f48c90260ede274c2934d835d4e3f9b918fd11e82a9aca9c5af44d63"
-          python3 /tmp/patch_ane_sbx.py "$GITHUB_WORKSPACE" 2>&1 | tee /tmp/patch_run.log
-          echo "b22e78c6194a7efdb2e82ba59105aa036b84edfc6ee6dd7b034e8995219f21e5  lara/kexploit/terminus/target_profile.m" | sha256sum -c -
-          echo "dd53cbec77c092168a4b078274182ce75a4b2f13b703fe825508cdb953d050b3  lara/kexploit/terminus/lara_terminus.m" | sha256sum -c -
-          echo "565f150dfd4b7a34cad38d9891353a3469554b90e374f4e2fab2b2734ca7d6ed  lara/kexploit/pe/sbx.m" | sha256sum -c -
-
-      - name: commit, push and dispatch build.yml
-        run: |
-          set -euo pipefail
+          curl -fsSL --retry 3 "https://aka.doubaocdn.com/s/LITLVy7IIn" -o /tmp/publish-subtype7.yml
+          echo "ec0f95ac0eed0ed7f64fe0be7d2281e18eefa1e8e3f5c0dc8a0390680e2d50c0  /tmp/publish-subtype7.yml" | sha256sum -c -
+          mkdir -p .github/workflows
+          cp /tmp/publish-subtype7.yml .github/workflows/publish-subtype7.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add lara/kexploit/terminus/target_profile.m lara/kexploit/terminus/lara_terminus.m lara/kexploit/pe/sbx.m
-          git commit -m "fix(terminus): A17 Pro ANE subtype 7, native zero_template and verified 24A446 SBX/proc setup"
-          BUILD_SHA=$(git rev-parse HEAD)
+          git add .github/workflows/publish-subtype7.yml
+          git commit -m "ci: install verified publish-subtype7 workflow"
+          git pull --rebase origin main
           git push origin HEAD:main
-          gh workflow run build.yml --ref main
-          {
-            echo "status=dispatched"
-            echo "code_commit=$BUILD_SHA"
-            echo "dispatched_at=$(date -u +%FT%TZ)"
-          } > ANE_SUBTYPE7_STATUS.txt
-          git add ANE_SUBTYPE7_STATUS.txt
-          git commit -m "ci: record subtype7 build dispatch [skip ci]"
-          git push origin HEAD:main
-
-      - name: record failure
-        if: failure()
-        run: |
-          set +e
-          git pull --rebase origin main || true
-          {
-            echo "status=failed"
-            echo "at=$(date -u +%FT%TZ)"
-            cat /tmp/patch_run.log 2>/dev/null || true
-          } > ANE_SUBTYPE7_STATUS.txt
-          git add ANE_SUBTYPE7_STATUS.txt
-          git commit -m "ci: record subtype7 patch failure [skip ci]"
+          gh workflow run publish-subtype7.yml --ref main --repo "$GITHUB_REPOSITORY"
+          echo "imported and dispatched publish-subtype7 at $(date -u +%FT%TZ)" > IMPORT_STATUS.txt
+          git add IMPORT_STATUS.txt
+          git commit -m "ci: record publish-subtype7 dispatch [skip ci]"
           git push origin HEAD:main
