@@ -1,7 +1,8 @@
 name: import-terminus
 
-# One-shot bootstrap: import bundled iPhone16,1/24A446 kernelcache + code patch
-# so Terminus does not rely on libgrabkernel2 range downloads.
+# One-shot bootstrap: fetch kernelcache.release.iphone16 (IM4P, ~22.5MB) from
+# Apple's official IPSW via HTTP Range on the runner and commit it as
+# lara/kernelcache. Avoids libgrabkernel2's broken Accept-Ranges check.
 
 on:
   push:
@@ -11,7 +12,6 @@ on:
 
 permissions:
   contents: write
-  actions: write
 
 jobs:
   import:
@@ -20,36 +20,115 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
-      - name: fetch and extract payload
+      - name: fetch kernelcache from Apple IPSW (Range only)
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/code.tar.gz" "https://aka.doubaocdn.com/s/UsMFXs7crn"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/kernelcache" "https://aka.doubaocdn.com/s/7J4w3sqMpt"
-          echo "kernelcache sha256: $(sha256sum "$RUNNER_TEMP/kernelcache" | cut -d' ' -f1)"
-          echo "33606c425d5b9ebc9db16f1e7cf5197e8437c0df09ff061c9bd16596547c4d96  $RUNNER_TEMP/kernelcache" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/code.tar.gz" -C "$GITHUB_WORKSPACE"
-          cp "$RUNNER_TEMP/kernelcache" "$GITHUB_WORKSPACE/lara/kernelcache"
-          ls -la "$GITHUB_WORKSPACE/lara/kernelcache"
+          python3 - <<'PYEOF' 2>&1 | tee "$RUNNER_TEMP/kc_fetch.log"
+          import struct, urllib.request, zlib, hashlib, time, sys
 
-      - name: commit and push
+          URL = "https://updates.cdn-apple.com/2026FallFCS/2397fb0d-078f-4671-a0ad-d589b3cf1288/iPhone16,1_27.0.1_24A446_Restore.ipsw"
+          EXPECT_SHA = "33606c425d5b9ebc9db16f1e7cf5197e8437c0df09ff061c9bd16596547c4d96"
+
+          def get_range(start, end):
+              for attempt in range(4):
+                  try:
+                      req = urllib.request.Request(URL, headers={"Range": f"bytes={start}-{end}", "User-Agent": "curl/8.0"})
+                      with urllib.request.urlopen(req, timeout=90) as r:
+                          data = r.read()
+                          if r.status == 206:
+                              print(f"GET {start}-{end} -> 206 ({len(data)} bytes)", flush=True)
+                              return data
+                          print(f"unexpected status {r.status}", flush=True)
+                  except Exception as e:
+                      print(f"range {start}-{end} attempt {attempt} error: {e}", flush=True)
+                  time.sleep(2)
+              raise RuntimeError(f"failed range {start}-{end}")
+
+          req = urllib.request.Request(URL, headers={"Range": "bytes=0-0", "User-Agent": "curl/8.0"})
+          with urllib.request.urlopen(req, timeout=60) as r:
+              total = int(r.headers.get("Content-Range").split("/")[1])
+          print("IPSW total size:", total, flush=True)
+
+          tail = get_range(total - 131072, total - 1)
+          eocd_idx = tail.rfind(b"PK\x05\x06")
+          assert eocd_idx != -1
+          _, _, _, _, n_total, cd_size, cd_off, _ = struct.unpack("<IHHHHIIH", tail[eocd_idx:eocd_idx+22])
+          if cd_off == 0xFFFFFFFF or n_total == 0xFFFF or cd_size == 0xFFFFFFFF:
+              loc_off = eocd_idx - 20
+              sig, _, z64_off, _ = struct.unpack("<IIQI", tail[loc_off:loc_off+20])
+              assert sig == 0x07064b50
+              z64 = get_range(z64_off, z64_off + 55)
+              vals = struct.unpack("<IQHHIIQQQQ", z64[:56])
+              n_total, cd_size, cd_off = vals[7], vals[8], vals[9]
+          cd_data = get_range(cd_off, cd_off + cd_size - 1)
+
+          pos = 0
+          target = None
+          while pos + 46 <= len(cd_data):
+              if struct.unpack_from("<I", cd_data, pos)[0] != 0x02014b50:
+                  break
+              (sig, vmade, vneed, flag, comp, mtime, mdate, crc, csize, usize,
+               nlen, elen, clen, dstart, iattr, eattr, lho) = struct.unpack_from("<IHHHHHHIIIHHHHHII", cd_data, pos)
+              name = cd_data[pos+46:pos+46+nlen].decode('utf-8', 'replace')
+              extra = cd_data[pos+46+nlen:pos+46+nlen+elen]
+              rcsize, rusize, rlho = csize, usize, lho
+              ep = 0
+              while ep + 4 <= len(extra):
+                  tag, sz = struct.unpack_from("<HH", extra, ep)
+                  body = extra[ep+4:ep+4+sz]
+                  if tag == 1:
+                      bp = 0
+                      if usize == 0xFFFFFFFF:
+                          rusize = struct.unpack_from("<Q", body, bp)[0]; bp += 8
+                      if csize == 0xFFFFFFFF:
+                          rcsize = struct.unpack_from("<Q", body, bp)[0]; bp += 8
+                      if lho == 0xFFFFFFFF:
+                          rlho = struct.unpack_from("<Q", body, bp)[0]; bp += 8
+                  ep += 4 + sz
+              if name == "kernelcache.release.iphone16" or name.endswith("/kernelcache.release.iphone16"):
+                  target = (name, comp, rcsize, rusize, rlho, crc)
+              pos += 46 + nlen + elen + clen
+
+          assert target, "kernelcache.release.iphone16 not found in IPSW"
+          name, comp, csize, usize, lho, crc = target
+          print("target entry:", target, flush=True)
+          lh = get_range(lho, lho + 29)
+          assert struct.unpack_from("<I", lh, 0)[0] == 0x04034b50
+          lnlen, lelen = struct.unpack_from("<HH", lh, 26)
+          data_start = lho + 30 + lnlen + lelen
+          raw_c = get_range(data_start, data_start + csize - 1)
+          raw = raw_c if comp == 0 else zlib.decompress(raw_c, -15)
+          assert len(raw) == usize
+          assert (zlib.crc32(raw) & 0xFFFFFFFF) == crc
+          sha = hashlib.sha256(raw).hexdigest()
+          print("kernelcache sha256:", sha, flush=True)
+          assert sha == EXPECT_SHA, f"sha mismatch: {sha}"
+          open("lara/kernelcache", "wb").write(raw)
+          print("wrote lara/kernelcache", len(raw), flush=True)
+          PYEOF
+
+      - name: commit and push kernelcache
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
+          git add lara/kernelcache
           git status --short
-          if git diff --cached --quiet; then
-            echo "nothing to commit"
-          else
-            git commit -m "fix(ios27): bundle exact kernelcache for iPhone16,1-24A446 to avoid broken range download"
-            git push origin HEAD:main
-          fi
+          git commit -m "feat(ios27): bundle kernelcache.release.iphone16 (24A446) for Terminus KASLR"
+          git push origin HEAD:main
 
-      - name: trigger build
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: record failure if any step failed
+        if: failure()
         run: |
           set -euo pipefail
-          gh workflow run build.yml --ref main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          {
+            echo "import-terminus failed at $(date -u)"
+            cat "$RUNNER_TEMP/kc_fetch.log" 2>/dev/null || true
+          } > IMPORT_ERROR.txt
+          git add IMPORT_ERROR.txt
+          git commit -m "chore: record import-terminus failure log" || true
+          git push origin HEAD:main || true
