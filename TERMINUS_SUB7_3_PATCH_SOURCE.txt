@@ -1,0 +1,54 @@
+Terminus ane-subtype7-3 (iPhone16,1 / A17 Pro / H16 ANE, iOS 27.0.1 24A446) source & patch provenance
+========================================================================================================
+
+Clean baseline commit (upstream of this fork):
+  9965ac067c34eceb02688581b4003db5aa7396ae
+
+Deterministic patch chain (run in order on repo root at the baseline above):
+  1) patch_ane_sub7_2.py
+     URL:    https://aka.doubaocdn.com/s/oNVv5zesrv
+     SHA256: 17249281e1e0684cee838ddb7a3e340dcf94f71111373beb1524c0a51c464215
+     usage:  python3 patch_ane_sub7_2.py <repo_root>
+
+  2) patch_ane_sub7_3.py
+     URL:    https://aka.doubaocdn.com/s/BNL2I7U8Az
+     SHA256: 8db50aa7d5461bcf74a0e82ebac8f982ba358766b0988190e3afc9a8f9409370
+     usage:  python3 patch_ane_sub7_3.py <repo_root>
+
+Exact patched file SHA256 after both steps:
+  lara/kexploit/terminus/target_profile.m  ceb79427515cd8c4bdedbffe3e0936183e964848e0c2c95ff2c9bf7b1dc2c81f
+  lara/kexploit/terminus/krw.m             9b599de6dbb84fc994c532407649d15be7b81e828e13bff6091518ca5ceaa268
+  lara/kexploit/terminus/lara_terminus.m   78691cc73fe5a29d4bcfc0938618ec8858d79a88dade187eb91160aaccd81579
+  lara/kexploit/terminus/krw_api.m         3f3b93cf10f2fd9325fd55eae2f2b67aa42d802705a020156cf17f63aca91fbf
+  lara/kexploit/terminus/krw_internal.h    8b456ee5a20980e2418ecb3375e6f9daac7fb94b596fdc565bd9d5588670deb4
+
+What ane-subtype7-3 changes vs first ane-subtype7-2 build:
+  - Root cause of Stage 2 failure: 1-pair zero_template's PlanarMap stores reached the
+    target but its later walk overwrote saved-x29-restored output with 64-bit parser
+    residue (programHandle + 2 = 0x2712c / 0x27137 / 0x27142).
+  - Switch profile to 2-pair zero_h18_template (81920B, official SHA256
+    c12e9328a4a7a0c16a402ad9a9706ba77c3a480853ebaab8f4db116c8747b83d): planes 103/104
+    redirect saved x19 to a scratch type-10 fake procedure (helper selector 0, no x4
+    store) so the later walk cannot overwrite the zero; planes 105/106 store exact 0.
+    Verified on 24A446 disassembly: stack_offset(P)=0x9c+4*P -> P=93 saved x24 (proven
+    on device), P=103 saved x19, P=105 saved x29. Template SHA256 is verified on the
+    original official resource; templateNamed then retargets in-memory header offset 8
+    from cpusubtype 11 to 7 for the H16 subtype-7 driver entry.
+  - Keep KRWCapabilityTransientZeroWrite (UsesComposedExactWrite): bootstrapWrite64
+    = exact zero64 + write64Max gives full-domain exact write (0 and non-zero alike).
+  - zero64 whitelist accepts H16 loaded shapes and non-parser-stage (underlying != 0x13)
+    post-store rejects, with real memory readback enforced by Stage 2 (gotZero == 0).
+  - Added fast H16 read/write paths for krw_kreadbuf / krw_kwritebuf / krw_kwrite64_exact
+    via the proven flavor-3 bulk window (reads) and bootstrapWrite64 with bulk readback
+    verification (writes), avoiding 2s-per-qword bootstrapRead64 loops and avoiding
+    observedWrite* paths that depend on _bulkReadAckControl (unused on H16 fast session).
+
+Full patched source mirror and non-fork build release:
+  - Full patched 5 files are mirrored to ylt410/lara-ane-sub7-builder/patched/terminus/
+    and (when fork Actions are enabled) committed directly to this repo's main by
+    .github/workflows/import-terminus.yml.
+  - Non-fork test IPA prerelease: tag ane-subtype7-3 in ylt410/lara-ane-sub7-builder
+    (prerelease, --latest=false; ane-subtype7-1 and first ane-subtype7-2 are untouched).
+  - Note: GitHub has paused GitHub Actions workflows on fork ylt410/lara due to Actions
+    usage scale. Re-enabling workflows in the fork's Actions tab lets import-terminus.yml
+    commit the 5 patched sources to this repo's main and publish ane-subtype7-3 here.
