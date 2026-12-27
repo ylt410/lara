@@ -1,0 +1,77 @@
+Terminus ane-subtype7-4 (iPhone16,1 / A17 Pro / H16 ANE, iOS 27.0.1 24A446) source & patch provenance
+========================================================================================================
+
+Clean baseline commit (upstream of this fork):
+  9965ac067c34eceb02688581b4003db5aa7396ae
+
+Deterministic patch chain (run in order on repo root at the baseline above):
+  1) patch_ane_sub7_2.py
+     URL:    https://aka.doubaocdn.com/s/oNVv5zesrv
+     SHA256: 17249281e1e0684cee838ddb7a3e340dcf94f71111373beb1524c0a51c464215
+     usage:  python3 patch_ane_sub7_2.py <repo_root>
+
+  2) patch_ane_sub7_3.py
+     URL:    https://aka.doubaocdn.com/s/BNL2I7U8Az
+     SHA256: 8db50aa7d5461bcf74a0e82ebac8f982ba358766b0988190e3afc9a8f9409370
+     usage:  python3 patch_ane_sub7_3.py <repo_root>
+
+  3) patch_ane_sub7_4.py
+     URL:    https://aka.doubaocdn.com/s/dnpoFI5zlU
+     SHA256: e117183b6bfc57e81879ddb144bec8e5a7c10c5e4612e1ba40482eccba0cc073
+     usage:  python3 patch_ane_sub7_4.py <repo_root>
+
+Exact patched file SHA256 after all three steps:
+  lara/kexploit/terminus/target_profile.m  ceb79427515cd8c4bdedbffe3e0936183e964848e0c2c95ff2c9bf7b1dc2c81f
+  lara/kexploit/terminus/krw.m             0d8e14c9f974be2c20428d15b37cea91a51aca2c4eeab8e851a7870d901ffb6d
+  lara/kexploit/terminus/lara_terminus.m   78691cc73fe5a29d4bcfc0938618ec8858d79a88dade187eb91160aaccd81579
+  lara/kexploit/terminus/krw_api.m         3f3b93cf10f2fd9325fd55eae2f2b67aa42d802705a020156cf17f63aca91fbf
+  lara/kexploit/terminus/krw_internal.h    8b456ee5a20980e2418ecb3375e6f9daac7fb94b596fdc565bd9d5588670deb4
+
+What ane-subtype7-4 fixes after the ane-subtype7-3 on-device kernel panic:
+  - Panic evidence: aned, Kernel data abort at AppleH16ANEInterface static pc
+    0xfffffff008b63a88 (slide 0x39be0000), with x2=x21=fake procedure and
+    far=x8=x9=0x0000216200000000. The panic occurred on the first zero64 after
+    Stage 1 and the old redirect-scratch writes had succeeded.
+  - Exact-build disassembly proves 0xfffffff008b63a60 loads the second bind
+    vector from fake procedure +0x160/+0x168 and 0xfffffff008b63a88 dereferences
+    an entry. The sub7-3 initializer stopped at +0x110, leaving this pair stale.
+  - The old layout also placed descriptor+0x20 at procedure+0x160, so merely
+    adding pointer writes without relocating the objects would alias fields.
+
+New nonaliasing scratch layout (all offsets from scratchAddress):
+  procedure  [0x24c0, 0x2630)  includes second-bind fields +0x160/+0x168
+  vector     [0x2630, 0x2640)  two slots, both pointing to descriptor
+  descriptor [0x2640, 0x26b8)
+  metadata   [0x26b8, 0x2710)
+  read post-object link starts at 0x2710 and is not touched.
+
+Initialization invariants:
+  - procedure+0x100/+0x108/+0x110 retain the original one-entry helper vector.
+  - procedure+0x160 = vector and procedure+0x168 = vector+16.
+  - descriptor+0x32 = 10 preserves the original no-output helper selection.
+  - descriptor+0x48 = metadata and metadata+0x08 = 10 make helper
+    0xfffffff008b9f860 return type 10; 0xfffffff008b63a90..0xfffffff008b63a98
+    then take the bounded skip route before any store-producing path.
+  - procedure+0xa0 = 1 is published last. An empty vector is deliberately not
+    used because the driver treats count>0 with an empty range as brk #0x800.
+  - No zero target arithmetic, PlanarMap plane, KASLR, read-relay, or H16 fast
+    bulk-session parameter is changed from ane-subtype7-3.
+
+Reproducibility checks performed locally:
+  - The patch chain was independently replayed twice from the five clean raw
+    files at the baseline commit. Both runs were byte-identical to the final
+    reference files and produced the SHA256 values above.
+  - Scratch adjacency/end assertions and source delimiter checks passed.
+  - Capstone checks of the panic load, second vector, metadata type read,
+    type-10 skip branch and one-entry count read passed on the bundled 24A446
+    kernelcache.
+
+Full patched source mirror and non-fork build release:
+  - Full patched 5 files are mirrored to ylt410/lara-ane-sub7-builder/patched/terminus/
+    and (when fork Actions are enabled) committed directly to this repo's main by
+    .github/workflows/import-terminus.yml.
+  - Non-fork test IPA prerelease: tag ane-subtype7-4 in ylt410/lara-ane-sub7-builder
+    (prerelease, --latest=false; ane-subtype7-1 and previous test tags are untouched).
+  - Note: GitHub has paused GitHub Actions workflows on fork ylt410/lara due to Actions
+    usage scale. Re-enabling workflows in the fork's Actions tab lets import-terminus.yml
+    commit the 5 patched sources to this repo's main and publish ane-subtype7-4 here.

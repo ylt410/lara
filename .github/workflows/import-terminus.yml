@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: import-terminus-sub7-3
+  group: import-terminus-sub7-4
   cancel-in-progress: false
 
 jobs:
@@ -29,7 +29,7 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: apply verified sub7-2 + sub7-3 patches and push patched sources to main
+      - name: apply verified sub7-2 + sub7-3 + sub7-4 patches and push patched sources to main
         run: |
           set -euo pipefail
           export LC_ALL=C
@@ -42,11 +42,13 @@ jobs:
 
           curl -fsSL --retry 3 -o /tmp/patch_ane_sub7_2.py "https://aka.doubaocdn.com/s/oNVv5zesrv"
           curl -fsSL --retry 3 -o /tmp/patch_ane_sub7_3.py "https://aka.doubaocdn.com/s/BNL2I7U8Az"
+          curl -fsSL --retry 3 -o /tmp/patch_ane_sub7_4.py "https://aka.doubaocdn.com/s/dnpoFI5zlU"
           python3 - <<'PY'
           import hashlib
           for p, exp in [
               ('/tmp/patch_ane_sub7_2.py', '17249281e1e0684cee838ddb7a3e340dcf94f71111373beb1524c0a51c464215'),
               ('/tmp/patch_ane_sub7_3.py', '8db50aa7d5461bcf74a0e82ebac8f982ba358766b0988190e3afc9a8f9409370'),
+              ('/tmp/patch_ane_sub7_4.py', 'e117183b6bfc57e81879ddb144bec8e5a7c10c5e4612e1ba40482eccba0cc073'),
           ]:
               got = hashlib.sha256(open(p,'rb').read()).hexdigest()
               print(p, got)
@@ -55,12 +57,13 @@ jobs:
 
           python3 /tmp/patch_ane_sub7_2.py "$GITHUB_WORKSPACE"
           python3 /tmp/patch_ane_sub7_3.py "$GITHUB_WORKSPACE"
+          python3 /tmp/patch_ane_sub7_4.py "$GITHUB_WORKSPACE"
 
           python3 - <<'PY'
           import hashlib
           exp = {
             'lara/kexploit/terminus/target_profile.m': 'ceb79427515cd8c4bdedbffe3e0936183e964848e0c2c95ff2c9bf7b1dc2c81f',
-            'lara/kexploit/terminus/krw.m': '9b599de6dbb84fc994c532407649d15be7b81e828e13bff6091518ca5ceaa268',
+            'lara/kexploit/terminus/krw.m': '0d8e14c9f974be2c20428d15b37cea91a51aca2c4eeab8e851a7870d901ffb6d',
             'lara/kexploit/terminus/lara_terminus.m': '78691cc73fe5a29d4bcfc0938618ec8858d79a88dade187eb91160aaccd81579',
             'lara/kexploit/terminus/krw_api.m': '3f3b93cf10f2fd9325fd55eae2f2b67aa42d802705a020156cf17f63aca91fbf',
             'lara/kexploit/terminus/krw_internal.h': '8b456ee5a20980e2418ecb3375e6f9daac7fb94b596fdc565bd9d5588670deb4',
@@ -72,7 +75,7 @@ jobs:
           PY
 
           git add $FILES
-          git commit -m "fix(terminus): subtype7-3 zero_h18 x19 redirect and H16 fast rw [skip ci]" || true
+          git commit -m "fix(terminus): subtype7-4 complete H16 zero redirect graph [skip ci]" || true
           git pull --rebase origin main
           git push origin HEAD:main
           CODE_COMMIT=$(git rev-parse HEAD)
@@ -89,7 +92,7 @@ jobs:
       - name: install ldid
         run: brew install ldid
 
-      - name: build IPA, publish ane-subtype7-3 to fork, update status
+      - name: build IPA, publish ane-subtype7-4 to fork, update status
         run: |
           set -uo pipefail
           export LC_ALL=C
@@ -129,6 +132,7 @@ jobs:
             strings "$APPBIN" | grep -F "H16_STAGE1 freeze"
             strings "$APPBIN" | grep -F "H16_ZERO_NONCOMPLETED_DETAIL"
             strings "$APPBIN" | grep -F "H16_FAST_WRITE FAILED"
+            strings "$APPBIN" | grep -F "second_bind=1 type=10"
 
             mkdir -p /tmp/final
             cp build/lara.ipa /tmp/final/lara.ipa
@@ -141,8 +145,9 @@ jobs:
               echo "Target: iPhone 15 Pro (iPhone16,1 / A17 Pro / H16 ANE) iOS 27.0.1 build 24A446"
               echo "Built from code commit: ${CODE_COMMIT:-unknown} (Actions run $GITHUB_RUN_ID in ylt410/lara)"
               echo ""
-              echo "Changes vs ane-subtype7-1 / first subtype7-2:"
+              echo "Changes through ane-subtype7-4:"
               echo "- 2-pair zero_h18_template with saved-x19 (planes 103/104) type-10 redirect prevents later-walk parser residue (handle+2) from overwriting zero."
+              echo "- Panic fix: initialize the second bind vector at procedure+0x160/+0x168 and its descriptor->metadata type-10 chain; use a nonaliasing scratch layout ending before read link +0x2710."
               echo "- Template SHA256 verified on official file; in-memory header subtype retargeted 11->7 for H16 driver admission."
               echo "- Composed bootstrapWrite64 (exact zero64 + write64Max) provides full-domain exact writes."
               echo "- H16 fast read/write routing via flavor-3 bulk window and verified bootstrapWrite64."
@@ -153,12 +158,12 @@ jobs:
               echo "SHA256(lara.ipa): $IPA_SHA"
             } > /tmp/final/notes.md
 
-            gh release delete ane-subtype7-3 --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-            gh release create ane-subtype7-3 /tmp/final/lara.ipa /tmp/final/SHA256SUMS.txt \
+            gh release delete ane-subtype7-4 --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+            gh release create ane-subtype7-4 /tmp/final/lara.ipa /tmp/final/SHA256SUMS.txt \
               --repo "$GITHUB_REPOSITORY" --target "${CODE_COMMIT:-$GITHUB_SHA}" \
-              --title "lara ANE subtype7-3 (iPhone15Pro iOS 27.0.1)" \
+              --title "lara ANE subtype7-4 (iPhone15Pro iOS 27.0.1)" \
               --notes-file /tmp/final/notes.md --prerelease --latest=false
-            gh release view ane-subtype7-3 --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,assets,url
+            gh release view ane-subtype7-4 --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,assets,url
           ) > build_all.log 2>&1
           RC=$?
           set -e
@@ -171,15 +176,15 @@ jobs:
             IPA_SHA=$(cat /tmp/ipa_sha.txt)
             {
               echo "status=released"
-              echo "tag=ane-subtype7-3"
+              echo "tag=ane-subtype7-4"
               echo "ipa_sha256=$IPA_SHA"
               echo "code_commit=${CODE_COMMIT:-}"
               echo "run_id=$GITHUB_RUN_ID"
-              echo "release_url=https://github.com/$GITHUB_REPOSITORY/releases/tag/ane-subtype7-3"
+              echo "release_url=https://github.com/$GITHUB_REPOSITORY/releases/tag/ane-subtype7-4"
               echo "updated_at=$(date -u +%FT%TZ)"
             } > ANE_SUBTYPE7_STATUS.txt
             git add ANE_SUBTYPE7_STATUS.txt
-            git commit -m "ci: fork ane-subtype7-3 released ($IPA_SHA) [skip ci]" || true
+            git commit -m "ci: fork ane-subtype7-4 released ($IPA_SHA) [skip ci]" || true
             git pull --rebase origin main || true
             git push origin HEAD:main || true
           else
@@ -191,7 +196,7 @@ jobs:
               echo "updated_at=$(date -u +%FT%TZ)"
             } > ANE_SUBTYPE7_STATUS.txt
             git add ANE_SUBTYPE7_STATUS.txt BUILD_FAIL_LOG.txt
-            git commit -m "ci: fork subtype7-3 build failed rc=$RC [skip ci]" || true
+            git commit -m "ci: fork subtype7-4 build failed rc=$RC [skip ci]" || true
             git pull --rebase origin main || true
             git push origin HEAD:main || true
           fi
